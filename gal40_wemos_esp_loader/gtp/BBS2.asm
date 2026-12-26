@@ -10,11 +10,13 @@
 ; galaksija_term.h (mod rada TERM2).
 ;
 ; EKRAN
-;   redovi 0-14  tekst (prelamanje po rijecima, pauza po stranici)
+;   redovi 0-15  tekst (prelamanje po rijecima, pauza po stranici)
+;   Unos se pise odmah iza zadnjeg teksta, nema posebnog retka.
+;   Kad stigne novi tekst, unos se makne i ponovno nacrta iza njega.
+;   Pitanja i poruke nakratko prekriju red 15.
 ;   statusna traka (red 0) stalno je vidljiva samo u imeniku;
 ;   u vezi je tipka LIST pokazuje i skriva, a uz nju je tekst u
-;   redovima 1-14
-;   red 15       redak za unos, pitanja i poruke
+;   redovima 1-15
 ;
 ; PROTOKOL (19200 8N1)
 ;   Galaksija uvijek pita, Wemos samo odgovara:
@@ -42,10 +44,11 @@ RXFLAG  EQU     2BB5h           ; prekidna rutina brise bit 0 kad je ulaz nizak
 CURPOS  EQU     2A68h           ; ROM: polozaj kursora
 
 VIDEO   EQU     2800h
-TXTROW  EQU     14              ; zadnji red teksta
+TXTROW  EQU     15              ; zadnji red teksta
 STATROW EQU     VIDEO           ; statusna traka
 LASTROW EQU     VIDEO+TXTROW*32
-INROW   EQU     VIDEO+15*32
+INROW   EQU     VIDEO+15*32     ; red za poruke
+MENUROW EQU     VIDEO+14*32
 BLOCK   EQU     0BFh            ; puni svijetli kvadrat (2x3 tocke)
 
 MAXPAY  EQU     66              ; najveci korisni dio odgovora
@@ -65,7 +68,8 @@ C_RT    EQU     7
 ; spremnik procitanog teksta (prosirena memorija)
 HIST    EQU     5000h           ; 512 redova po 32 znaka, do 8FFF
 SAVESCR EQU     9000h           ; ekran dok se cita unatrag
-SAVEIN  EQU     9200h           ; red 15 ispod poruke (puni ekran)
+SAVEIN  EQU     9200h           ; red 15 ispod poruke
+MSGBUF  EQU     9220h           ; poruka dok se pomice tekst
 
 ; ============================================================
 START:
@@ -394,14 +398,14 @@ MANUAL: CALL    CLS
         CALL    PUTS
         XOR     A
         LD      (INLEN),A
-        CALL    DRAWIN
+        CALL    DRFLD
 MAN1:   CALL    WAITKEY
         CP      C_BRK
         JP      Z,DIRECT
         CP      C_CR
         JR      Z,MAN2
         CALL    EDIT
-        CALL    DRAWIN
+        CALL    DRFLD
         JR      MAN1
 MAN2:   LD      A,(INLEN)
         OR      A
@@ -425,6 +429,7 @@ DIAL1:  CALL    CLSALL
         LD      (FS),A
         LD      (FSARG),A
         LD      (INSV),A
+        LD      (INDRN),A
         LD      (CURSH),A
         LD      (COL),A
         LD      (NLP),A
@@ -442,8 +447,7 @@ DIAL1:  CALL    CLSALL
         LD      (ROW),A
         CALL    STATUS
         LD      DE,M_DIAL       ; vidi se i bez trake
-        LD      HL,INROW
-        CALL    LINE32
+        CALL    INMSG
 
 ; ============================================================
 ; GLAVNA PETLJA
@@ -528,6 +532,7 @@ TAKE:   LD      A,(RXPAY+1)
         PUSH    HL
         PUSH    BC
         CALL    CUROFF
+        CALL    INERASE         ; unos ce se nacrtati iza novog teksta
         POP     BC
         POP     HL
 TK1:    LD      A,(HL)
@@ -542,6 +547,9 @@ TK1:    LD      A,(HL)
 TK2:    LD      A,(NEWS)
         OR      A
         RET     NZ
+        LD      A,(INDRN)
+        OR      A
+        CALL    Z,DRAWIN
         LD      A,(RXPAY)
 
 NEWSTATE:
@@ -561,7 +569,11 @@ NEWSTATE:
         OR      A
         JR      Z,NS1
         LD      DE,M_FAIL       ; 3 = spajanje nije uspjelo
-NS1:    CALL    PROMPT
+NS1:    PUSH    DE
+        CALL    MSGOFF
+        CALL    INERASE
+        POP     DE
+        CALL    PROMPT
         LD      A,1
         LD      (ACTION),A
         RET
@@ -652,6 +664,7 @@ SENDIT: LD      A,(CSTATE)
         LD      A,(ECHO)
         OR      A
         JR      Z,SI2
+        CALL    INERASE
         LD      A,(INLEN)
         LD      B,A
         LD      HL,INBUF
@@ -666,9 +679,11 @@ SI1A:   PUSH    HL
         POP     BC
         POP     HL
         DJNZ    SI1
-SI2:    XOR     A
+        XOR     A
         LD      (INLEN),A
         CALL    DRAWIN
+SI2:    XOR     A               ; poslano ostaje vidljivo dok ne stigne jeka
+        LD      (INLEN),A
         JP      TAKE
 SI9:    XOR     A
         LD      (INLEN),A
@@ -745,11 +760,83 @@ INTERM: LD      A,(INLEN)
         LD      (HL),D
         RET
 
-; DRAWIN: nacrtaj redak za unos (zadnjih 30 znakova i kursor)
-DRAWIN: LD      A,(FS)
+; ------------------------------------------------------------
+; UNOS IZA TEKSTA
+;   DRAWIN  nacrta unos i kursor odmah iza zadnjeg teksta
+;   INERASE makne ih prije ispisa novog teksta
+;   MSGOFF  vrati red 15 koji je prekrila poruka
+; ------------------------------------------------------------
+DRAWIN: CALL    MSGOFF
+        LD      A,(FS)          ; u punom ekranu unos crta BBS
         OR      A
-        JR      Z,DRIN1
-        LD      A,(INSV)        ; puni ekran: samo makni poruku
+        RET     NZ
+        CALL    INERASE
+DRI0:   LD      A,(ROW)
+        LD      B,A
+        LD      A,(NLP)         ; ceka li novi red?
+        OR      A
+        JR      NZ,DRI1
+        LD      A,(COL)
+        CP      32
+        JR      C,DRI2
+DRI1:   INC     B
+        XOR     A
+DRI2:   LD      C,A
+        LD      A,B
+        CALL    ROWADR
+        LD      B,0
+        ADD     HL,BC           ; HL = mjesto prvog znaka
+        PUSH    HL
+        LD      A,(INLEN)
+        LD      C,A
+        ADD     HL,BC
+        LD      A,H
+        CP      2Ah
+        POP     HL
+        JR      C,DRI3
+        LD      A,(INLEN)
+        OR      A
+        CALL    Z,PAGECHK       ; prvo daj procitati gornji red
+        CALL    SCRLUP          ; nema mjesta: tekst ide red gore
+        LD      HL,ROW
+        DEC     (HL)
+        JR      DRI0
+DRI3:   LD      (INADR),HL
+        LD      A,(INLEN)
+        LD      B,A
+        INC     A
+        LD      (INDRN),A       ; koliko polja zauzima, s kursorom
+        LD      DE,INBUF
+        LD      A,B
+        OR      A
+        JR      Z,DRI6
+DRI4:   LD      A,(DE)
+        INC     DE
+        CP      61h
+        JR      C,DRI5
+        SUB     20h
+DRI5:   LD      (HL),A
+        INC     HL
+        DJNZ    DRI4
+DRI6:   LD      (HL),'_'
+        LD      (CURAD),HL
+        LD      A,' '
+        LD      (CURCH),A
+        JP      BLON
+
+INERASE:
+        LD      A,(INDRN)
+        OR      A
+        RET     Z
+        LD      C,A
+        LD      B,0
+        XOR     A
+        LD      (INDRN),A
+        LD      (BLACT),A
+        LD      HL,(INADR)
+        JP      BLANK
+
+MSGOFF: LD      A,(INSV)
         OR      A
         RET     Z
         XOR     A
@@ -758,13 +845,16 @@ DRAWIN: LD      A,(FS)
         LD      DE,INROW
         LD      BC,32
         LDIR
-        LD      A,(CURSH)
-        OR      A
+        LD      A,(INDRN)       ; kursor opet trepti ako je na ekranu
+        LD      HL,CURSH
+        OR      (HL)
         RET     Z
         LD      HL,(CURAD)
         LD      (HL),'_'
         JP      BLON
-DRIN1:  LD      HL,INROW
+
+; DRFLD: polje za upis adrese u zadnjem redu (zadnjih 30 znakova)
+DRFLD:  LD      HL,INROW
         LD      (HL),'>'
         INC     HL
         LD      A,(INLEN)
@@ -805,12 +895,12 @@ DI4:    INC     HL
 ; ============================================================
 MENU:   LD      A,1             ; dok je izbornik otvoren, traka se ne mijenja
         LD      (BARLCK),A
-        LD      HL,LASTROW      ; zadnji red teksta sacuvaj ispod izbornika
+        LD      HL,MENUROW      ; red 14 sacuvaj ispod izbornika
         LD      DE,WORDBUF
         LD      BC,32
         LDIR
 MENU2:  LD      DE,M_MENU1
-        LD      HL,LASTROW
+        LD      HL,MENUROW
         CALL    LINE32
         LD      DE,M_MENU2
         CALL    INMSG
@@ -850,7 +940,7 @@ MN1:    CALL    WAITKEY
 MNBACK: XOR     A
         LD      (BARLCK),A
         LD      HL,WORDBUF
-        LD      DE,LASTROW
+        LD      DE,MENUROW
         LD      BC,32
         LDIR
         JP      DRAWIN
@@ -915,6 +1005,8 @@ HOMEBAR:
         CALL    SETNAME
         XOR     A
         LD      (BLACT),A
+        LD      (INDRN),A
+        LD      (INSV),A
         LD      A,4             ; 4 = imenik
         LD      (CSTATE),A
         CALL    DRAWBAR         ; u imeniku uvijek, bez obzira na BAR
@@ -961,7 +1053,39 @@ BARTOG: LD      A,(FS)          ; puni ekran nema mjesta za traku
         OR      A
         LD      A,0
         RET     NZ
-        LD      A,(BAR)
+        LD      A,(INSV)        ; poruka u redu 15: nakratko vrati tekst
+        PUSH    AF
+        OR      A
+        JR      Z,BTG1
+        LD      HL,INROW
+        LD      DE,MSGBUF
+        LD      BC,32
+        LDIR
+        LD      HL,SAVEIN
+        LD      DE,INROW
+        LD      BC,32
+        LDIR
+BTG1:   LD      A,(INDRN)
+        PUSH    AF
+        CALL    INERASE
+        CALL    BTMOVE
+        POP     AF
+        OR      A
+        CALL    NZ,DRAWIN
+        POP     AF
+        OR      A
+        RET     Z
+        LD      HL,INROW
+        LD      DE,SAVEIN
+        LD      BC,32
+        LDIR
+        LD      HL,MSGBUF
+        LD      DE,INROW
+        LD      BC,32
+        LDIR
+        XOR     A
+        RET
+BTMOVE: LD      A,(BAR)
         XOR     1
         LD      (BAR),A
         JR      Z,BTOFF
@@ -1210,18 +1334,7 @@ WR2:    LD      A,B
 
 ; NEWLINE: novi red, s pauzom kad se stranica napuni
 NEWLINE:
-        LD      A,(BAR)         ; stranica: 14 redova, 13 uz traku
-        LD      B,A
-        LD      A,(ROWCNT)
-        ADD     A,B
-        CP      TXTROW
-        JR      C,NL1
-        LD      A,(NOPAGE)
-        LD      HL,CHAT
-        OR      (HL)
-        CALL    Z,MORE
-        XOR     A
-        LD      (ROWCNT),A
+        CALL    PAGECHK
 NL1:    LD      HL,ROWCNT
         INC     (HL)
         XOR     A
@@ -1232,7 +1345,9 @@ NL1:    LD      HL,ROWCNT
         INC     A
         LD      (ROW),A
         RET
-NL2:    LD      A,(BAR)
+NL2:
+; SCRLUP: tekst red gore, gornji u spremnik
+SCRLUP: LD      A,(BAR)
         CALL    ROWADR
         CALL    HPUSH           ; red koji odlazi s ekrana
         LD      A,(BAR)
@@ -1257,13 +1372,29 @@ BLANK:  LD      (HL),' '
         JR      NZ,BLANK
         RET
 
+; PAGECHK: je li stranica puna? tada pricekaj tipku
+PAGECHK:
+        LD      A,(BAR)         ; stranica: 15 redova, 14 uz traku
+        LD      B,A
+        LD      A,(ROWCNT)
+        ADD     A,B
+        CP      TXTROW
+        RET     C
+        LD      A,(NOPAGE)
+        LD      HL,CHAT
+        OR      (HL)
+        CALL    Z,MORE
+        XOR     A
+        LD      (ROWCNT),A
+        RET
+
 MORE:   LD      DE,M_MORE
         CALL    PROMPT
         CP      C_BRK
         JR      NZ,MO1
         LD      A,1
         LD      (NOPAGE),A
-MO1:    JP      DRAWIN
+MO1:    JP      MSGOFF
 
 ; PROMPT: poruka DE u zadnji red i cekaj tipku; strelica gore
 ; i ovdje otvara citanje unatrag, pa se poruka vrati
@@ -1382,7 +1513,7 @@ VWEND:  PUSH    AF
         LDIR
         XOR     A
         LD      (BARLCK),A
-        CALL    DRAWIN
+        CALL    MSGOFF
         POP     AF
         RET
 VWUP:   LD      HL,(VOFF)
@@ -1409,7 +1540,7 @@ VWSET:  LD      (VOFF),HL
         ADD     HL,DE
         LD      (VLIVE),HL
         LD      B,A
-        LD      A,TXTROW+1
+        LD      A,15            ; red 15 je za poruku
         SUB     B
         LD      B,A
 VD1:    PUSH    BC
@@ -1436,11 +1567,8 @@ VD3:    POP     BC
         CALL    INMSG
         JP      VW1
 
-; INMSG: poruka DE u zadnji red (u punom ekranu ga prvo sacuvaj)
-INMSG:  LD      A,(FS)
-        OR      A
-        JR      Z,INM1
-        LD      A,(INSV)
+; INMSG: poruka DE u zadnji red, a tekst ispod nje sacuvaj
+INMSG:  LD      A,(INSV)
         OR      A
         JR      NZ,INM1
         INC     A
@@ -1619,6 +1747,8 @@ BLINK1: LD      HL,(CURAD)
 
 CLS:    XOR     A
         LD      (BLACT),A
+        LD      (INDRN),A
+        LD      (INSV),A
         LD      HL,VIDEO
         LD      BC,512
         JP      BLANK
@@ -1899,7 +2029,7 @@ RP2:    POP     BC
         RET
 ERRCLR: XOR     A
         LD      (ERRSH),A
-        JP      DRAWIN
+        JP      MSGOFF
 
 ; CHECK: kontrolni zbroj okvira na HL -> D=s1, E=s2, HL = iza podataka
 CHECK:  PUSH    HL
@@ -2127,6 +2257,8 @@ INSV:   DB      0               ; red 15 je sacuvan ispod poruke
 CURSH:  DB      0               ; kursor je nacrtan
 CURCH:  DB      0
 CURAD:  DW      0
+INDRN:  DB      0               ; broj polja koja zauzima nacrtani unos
+INADR:  DW      0
 BLACT:  DB      0               ; 1 = kursor trepti
 BLCNT:  DB      0
 HHEAD:  DW      0               ; sljedeci red u spremniku

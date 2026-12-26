@@ -183,7 +183,8 @@ Made in a simulator with the Galaksija character set. The chat messages are exam
 
 **Screen**
 - Hi-res title picture; any key skips it
-- 15 text rows with word wrap at 32 columns
+- 16 text rows with word wrap at 32 columns
+- You type right after the BBS prompt, such as the `:` in chat; if a message arrives while you type, your text moves down below it
 - Blinking cursor that stays visible while you type
 - `--JOŠ--` pause after each full screen, switched off automatically in the Retrocampus chat
 - Scroll back through the last 512 lines, also in chat; new messages wait while you read
@@ -206,7 +207,7 @@ Made in a simulator with the Galaksija character set. The chat messages are exam
 |---|---|
 | `ENTER` | Send the line |
 | `←` | Delete a character |
-| `DEL` | Clear the input line |
+| `DEL` | Clear what you've typed |
 | `→` | Bring back the last line you sent |
 | `↑` / `↓` | Scroll back / forward one line (hold to repeat) |
 | `SHIFT` + `↑` / `↓` | Scroll back / forward one page |
@@ -216,7 +217,7 @@ Made in a simulator with the Galaksija character set. The chat messages are exam
 | `SHIFT` + `X` `C` `Z` `S` | `Č` `Ć` `Ž` `Š` (in uppercase mode) |
 
 While scrolling back, `ENTER` or `BRK` returns to the newest text. Typing a letter also returns and
-puts the letter in the input line.
+adds the letter to what you're typing.
 
 At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest without pausing.
 `↑` scrolls back without ending the pause.
@@ -236,7 +237,7 @@ At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest wi
 
 Directory entry: `SINCLAIR BBS|bbs.outsoftware.it|21422`
 
-The BBS draws the whole screen, so there is no input line, status bar or pause, and every key is sent
+The BBS draws the whole screen, so there is no status bar or pause, and every key is sent
 at once. `BRK` still opens the menu and `↑` still scrolls back. Inverse text is shown as normal text,
 because the Galaksija has no inverse characters.
 
@@ -247,7 +248,7 @@ because the Galaksija has no inverse characters.
 2. Upload `gtp/BBS2.gtp` on the ESP web page.
 3. On the Galaksija, type `OLD#BBS2`, then `RUN`.
 
-The program needs expansion RAM: it uses `5000-921F` (hex).
+The program needs expansion RAM: it uses `5000-923F` (hex).
 
 The source is [`gtp/BBS2.asm`](gtp/BBS2.asm)
 (assembles with pasmo; keep `logo.bin` in the same folder).
