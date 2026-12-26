@@ -238,7 +238,7 @@ At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest wi
 Directory entry: `SINCLAIR BBS|bbs.outsoftware.it|21422`
 
 The BBS draws the whole screen, so there is no status bar or pause, and every key is sent
-at once. `BRK` still opens the menu and `↑` still scrolls back. Inverse text is shown as normal text,
+at once. `←` or `DEL` deletes a character, `BRK` still opens the menu and `↑` still scrolls back. Inverse text is shown as normal text,
 because the Galaksija has no inverse characters.
 
 #### Install

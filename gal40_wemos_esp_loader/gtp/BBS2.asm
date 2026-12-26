@@ -619,7 +619,18 @@ RECALL: LD      A,(OLDLEN)      ; strelica desno: ponovi zadnji redak
         LDIR
         JP      DRAWIN
 
-ONEKEY: ; nacin TIPKE: svaki pritisak odmah na BBS
+ONEKEY: ; nacin TIPKE i puni ekran: svaki pritisak odmah na BBS
+        CP      C_BS            ; strelica lijevo i DEL brisu jedan znak
+        JR      Z,OKEY0
+        CP      C_DEL
+        JR      NZ,OKEYA
+OKEY0:  LD      A,(FS)
+        OR      A
+        LD      A,C_BS
+        JR      Z,OKEY2
+        LD      A,7Fh           ; OutSoftware: 1D ne radi u IRC-u i Chat64
+        JR      OKEY2
+OKEYA:
         CP      20h
         JR      NC,OKEY1
         CP      C_CR
@@ -627,6 +638,7 @@ ONEKEY: ; nacin TIPKE: svaki pritisak odmah na BBS
         CP      C_BS
         RET     NZ
 OKEY1:  CALL    MAPCASE
+OKEY2:
         LD      (INBUF),A
         LD      A,1
         LD      (INLEN),A
@@ -661,6 +673,9 @@ SENDIT: LD      A,(CSTATE)
         CALL    INTOTX
         CALL    RPC
         JR      C,SI9
+        LD      A,(FS)          ; u punom ekranu ispisuje samo BBS
+        OR      A
+        JR      NZ,SI2
         LD      A,(ECHO)
         OR      A
         JR      Z,SI2
