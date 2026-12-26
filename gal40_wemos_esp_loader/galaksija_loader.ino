@@ -74,7 +74,8 @@ enum Mode {
   MODE_TCP_RAW = 1,
   MODE_TCP_G40 = 2,
   MODE_BBS_G40 = 3,
-  MODE_SOUND   = 4
+  MODE_SOUND   = 4,
+  MODE_TERM    = 5    // novi terminal BBS2.gtp, vidi galaksija_term.h
 };
 volatile Mode mode = MODE_PROTO;
 
@@ -999,6 +1000,10 @@ void handleShortPayloadFromGal(const uint8_t *payload, uint8_t len) {
   }
 }
 
+// ===================== TERM2 (BBS2.gtp) =====================
+String htmlHeader(const String& title);
+#include "galaksija_term.h"
+
 // ===================== Handle frames from Gal (classic 16-byte) =====================
 void handleFrameFromGalClassic(const uint8_t body16[16]) {
   if (optLogSerial) {
@@ -1061,6 +1066,13 @@ for (int i = 0; i < 16; i++) {
   cmd.trim();
   String u = cmd; u.toUpperCase();
 
+  if (u == "__TERM2__") {
+    g40tx.waiting = false; g40tx.retries = 0;
+    useShortProto = false;
+    termEnterMode();
+    return;
+  }
+  if (mode == MODE_TERM) return;   // ostali klasicni okviri ovdje nemaju smisla
   if (u == "__PROTO__") {
     mode = MODE_PROTO;
     stopRemoteConnections();
@@ -1199,6 +1211,16 @@ void handleGalaksijaIO() {
 
   while (gal.available()) {
     uint8_t b = (uint8_t)gal.read();
+
+    if (mode == MODE_TERM) {
+      if (termIsTapeCommand(b)) {
+        termHangup();
+        mode = MODE_PROTO;         // OLD#/SAVE#: nastavi dolje
+      } else {
+        if (!termRxByte(b) && parseG40FrameByte(b, b16)) handleFrameFromGalClassic(b16);
+        continue;
+      }
+    }
 
     if (!gtpBusy) {
       if (!useShortProto) {
@@ -1371,7 +1393,7 @@ void handleTcpG40Feed() {
   acceptTcpClient();
   if (!(tcpClient && tcpClient.connected())) return;
 
-  while (tcpClient.available()) {
+  while (fifoCount() < FIFO_SZ - 130 && tcpClient.available()) {
     int bi = tcpClient.read();
     if (bi < 0) break;
     char c = (char)bi;
@@ -1402,7 +1424,8 @@ void handleBbsFeed() {
   static uint8_t utfLead = 0;
   static uint8_t utfSkip = 0;
 
-  while (bbsClient.available()) {
+  // citaj samo dok u FIFO-u ima mjesta, inace se tekst gubi
+  while (fifoCount() < FIFO_SZ - 8 && bbsClient.available()) {
     int bi = bbsClient.read();
     if (bi < 0) break;
     uint8_t b = (uint8_t)bi;
@@ -1487,6 +1510,7 @@ String modeName() {
     case MODE_TCP_G40: return "TCP G40";
     case MODE_BBS_G40: return "BBS G40";
     case MODE_SOUND:   return "SOUND";
+    case MODE_TERM:    return "TERM2";
   }
   return "?";
 }
@@ -1537,6 +1561,7 @@ void handleRoot() {
   }
 
   s += "<p><a href='/upload'>Upload</a> | "
+       "<a href='/bbs'>BBS imenik</a> | <a href='/wifi'>WiFi</a> | "
        "<a href='/format' onclick='return confirm(\"FORMAT LittleFS?\")'>Format FS</a></p>";
   s += "</div>";
 
@@ -1544,6 +1569,7 @@ void handleRoot() {
   Dir d = LittleFS.openDir("/");
   while (d.next()) {
     String fn = d.fileName();
+    if (fn.endsWith(".cfg")) continue;   // postavke, i lozinka za WiFi
     s += "<li>" + fn + " (" + String(d.fileSize()) + " bytes) "
          "<a href='/download?f=" + fn + "'>download</a> "
          "<a href='/delete?f=" + fn + "' onclick='return confirm(\"Delete " + fn + "?\")'>delete</a></li>";
@@ -1639,6 +1665,7 @@ void handleUploadDone() {
 void handleDelete() {
   if (fsBusy) { server.send(409, "text/plain", "Busy"); return; }
   String f = server.arg("f");
+  if (f.indexOf(".cfg") >= 0) { server.send(403, "text/plain", "Forbidden"); return; }
   if (f.length() && LittleFS.exists(f)) LittleFS.remove(f);
   server.sendHeader("Location", "/");
   server.send(303);
@@ -1646,6 +1673,7 @@ void handleDelete() {
 
 void handleDownload() {
   String f = server.arg("f");
+  if (f.indexOf(".cfg") >= 0) { server.send(403, "text/plain", "Forbidden"); return; }
   if (!f.length() || !LittleFS.exists(f)) { server.send(404, "text/plain", "Not found"); return; }
   File file = LittleFS.open(f, "r");
   server.streamFile(file, "application/octet-stream");
@@ -1665,10 +1693,12 @@ bool connectSTAorFallbackAP() {
   WiFi.setAutoReconnect(true);
 
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  String ssid = WIFI_SSID, pass = WIFI_PASS;
+  termWifi(ssid, pass);
+  WiFi.begin(ssid.c_str(), pass.c_str());
 
   Serial.print("Connecting STA to: ");
-  Serial.println(WIFI_SSID);
+  Serial.println(ssid);
 
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - t0) < WIFI_CONNECT_TIMEOUT_MS) {
@@ -1754,6 +1784,7 @@ void setup() {
   server.on("/download", HTTP_GET, handleDownload);
   server.on("/format", HTTP_GET, handleFormatFS);
 
+  termSetup();
   server.begin();
   tcpServer.begin();
 
@@ -1768,6 +1799,7 @@ void loop() {
   server.handleClient();
 
   handleGalaksijaIO();   // PROTO + G40 control sniff
+  termTick();            // TERM2
   handleTcpRawBridge();  // RAW
   handleTcpG40Feed();    // TCP->FIFO (G40)
   handleBbsFeed();       // BBS->FIFO (telnet)

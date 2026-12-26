@@ -156,6 +156,26 @@ to save one.
 
 ---
 
+### 6️⃣ BBS Terminal 2 (`gtp/BBS2.gtp`)
+
+A reworked telnet BBS terminal for the Galaksija 40, based on the original `BBS.gtp` client.
+
+- Reliable transfer: the Galaksija asks, the ESP answers, and damaged frames are repeated
+- Word wrap at 32 columns, page pause, and scroll-back through 512 lines
+- BBS directory, edited on the ESP page `/bbs`; WiFi can be set on `/wifi`
+- No page pause in the Retrocampus chat
+- Full-screen 32x16 mode for `bbs.outsoftware.it:21422`
+- Hi-res title picture
+
+**Install:** put `galaksija_loader.ino` and `galaksija_term.h` together in one folder named
+`galaksija_loader`, flash the ESP, upload `gtp/BBS2.gtp`, then type `OLD#BBS2` and `RUN`.
+The program uses expansion RAM at `5000-921F` (hex).
+
+Keys and full instructions (in Croatian): [`gtp/BBS2.md`](gtp/BBS2.md).
+The source is `gtp/BBS2.asm` (assembles with pasmo).
+
+---
+
 ### Done!
 
 You now have a working wireless loader for Galaksija 🎉  

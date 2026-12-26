@@ -1,0 +1,644 @@
+// ============================================================
+// galaksija_term.h - nacin rada TERM2 za BBS2.gtp
+//
+// Galaksija uvijek pita, Wemos odgovara tocno jednom:
+//   FF D7 tip br duljina podaci[duljina] s1 s2
+// Ponovljen "br" = ponovljen odgovor iz spremnika, bez ponovnog
+// izvrsavanja. Kad ima novosti, Wemos "zvoni" nizom nula.
+//
+// Upiti: I info, L n stavka imenika, K n spoji stavku, C host:port,
+//        P upit, S tekst, H prekid veze, Q kraj (natrag u PROTO)
+// ============================================================
+#pragma once
+
+static const uint8_t  TERM_CHUNK      = 64;    // najvise teksta po odgovoru
+static const uint8_t  TERM_MAXREQ     = 66;
+static const uint16_t TERM_RING_MS    = 30;    // dulje od jedne slike (20 ms)
+static const uint16_t TERM_RING_GAP   = 250;
+static const char*    TERM_DIR_FILE   = "/bbs.cfg";
+static const char*    TERM_OPT_FILE   = "/term.cfg";
+static const char*    TERM_WIFI_FILE  = "/wifi.cfg";
+static const char*    TERM_DIR_DEFAULT =
+  "RETROCAMPUS|bbs.retrocampus.com|6561\n"
+  "PHII (S. BOLTON)|bbs.sydbolton.ca|6502\n"
+  "CAPTAINS QUARTERS|cqbbs.ddns.net|6502\n"
+  "SINCLAIR BBS|bbs.outsoftware.it|21422\n";
+
+enum TermState : uint8_t { TS_OFF = 0, TS_DIALING = 1, TS_ONLINE = 2, TS_FAILED = 3 };
+
+// 0 = CR LF, 1 = CR, 2 = LF
+uint8_t termEnter = 0;
+
+// ---------- red cekanja prema Galaksiji ----------
+static const uint16_t TQ_SZ = 1024;
+static uint8_t  tq[TQ_SZ];
+static uint16_t tqHead = 0, tqTail = 0;
+static uint16_t tqCount() { return (uint16_t)((tqHead + TQ_SZ - tqTail) % TQ_SZ); }
+static uint16_t tqFree()  { return (uint16_t)(TQ_SZ - 1 - tqCount()); }
+static void tqPut(uint8_t b) {
+  uint16_t n = (uint16_t)((tqHead + 1) % TQ_SZ);
+  if (n == tqTail) return;            // ne dogadja se: citamo samo dok ima mjesta
+  tq[tqHead] = b; tqHead = n;
+}
+static uint8_t tqGet() {
+  uint8_t b = tq[tqTail];
+  tqTail = (uint16_t)((tqTail + 1) % TQ_SZ);
+  return b;
+}
+
+// ---------- stanje ----------
+static uint8_t  tState = TS_OFF, tReported = TS_OFF;
+static bool     tDialPending = false;
+static String   tHost;
+static uint16_t tPort = 23;
+static uint8_t  tReply[TERM_CHUNK + 16];
+static uint8_t  tReplyLen = 0, tReplySeq = 0, tReplyType = 0;
+static uint32_t tLastReq = 0, tLastRx = 0, tRingStart = 0;
+static bool     tRinging = false;
+
+// ---------- telnet, ANSI, UTF-8 ----------
+static uint8_t  tnSt = 0, tnCmd = 0;
+// OutSoftware BBS ima vlastiti zaslon za Galaksiju, puni ekran 32 x 16
+static const char* OUTSOFT_HOST = "bbs.outsoftware.it";
+static bool     tOutsoft = false;     // spojeni smo na taj BBS
+static bool     tFull = false;        // stigao je ESC ~ g: BBS crta puni ekran
+static uint8_t  tFullRow = 0;
+static String   tWhy;                 // zadnji ishod spajanja, za web stranicu
+static uint32_t tnSeen[8];            // opcije na koje smo vec odgovorili
+static uint8_t  esSt = 0, esPar = 0;
+static uint16_t esNum[2];
+static uint32_t uCode = 0;
+static uint8_t  uLeft = 0;
+static bool     lastWasCR = false;
+
+static void termResetStream() {
+  tqHead = tqTail = 0;
+  tnSt = 0; esSt = 0; uLeft = 0; lastWasCR = false; tFull = false;
+  memset(tnSeen, 0, sizeof(tnSeen));
+}
+
+static void termGlyph(uint8_t c) {    // ASCII -> znakovi Galaksije
+  if (c >= 'a' && c <= 'z') c -= 32;
+  switch (c) {
+    case '[': case '{':  c = '('; break;
+    case ']': case '}':  c = ')'; break;
+    case '\\':           c = '/'; break;
+    case '\'': case '`': c = '"'; break;
+    case '|':            c = '!'; break;
+    case '~': case '^':  c = '-'; break;
+  }
+  if (c >= 0x20 && c <= 0x5F) tqPut(c);
+}
+
+static void termUnicode(uint32_t u) {
+  if (u < 0x80) { termGlyph((uint8_t)u); return; }
+  switch (u) {
+    case 0x160: case 0x161: tqPut(0x5E); return;             // S kvacica
+    case 0x10C: case 0x10D: tqPut(0x5B); return;             // C kvacica
+    case 0x106: case 0x107: tqPut(0x5C); return;             // C crtica
+    case 0x17D: case 0x17E: tqPut(0x5D); return;             // Z kvacica
+    case 0x110: case 0x111: tqPut('D'); tqPut('J'); return;
+    case 0xDF:              tqPut('S'); tqPut('S'); return;
+    case 0xA0:              tqPut(' '); return;
+    case 0x2018: case 0x2019: case 0x201C: case 0x201D: case 0x201E:
+    case 0xAB: case 0xBB:   tqPut('"'); return;
+    case 0x2013: case 0x2014: case 0x2212: tqPut('-'); return;
+    case 0x2022: case 0xB7: tqPut('*'); return;
+    case 0x2026: tqPut('.'); tqPut('.'); tqPut('.'); return;
+    case 0x20AC: tqPut('E'); return;
+  }
+  if (u >= 0xC0 && u <= 0xFF) {       // latinica s naglascima
+    static const char L1[] = "AAAAAAACEEEEIIIIDNOOOOO*OUUUUYTS"
+                             "AAAAAAACEEEEIIIIDNOOOOO/OUUUUYTY";
+    tqPut((uint8_t)L1[u - 0xC0]);
+    return;
+  }
+  if (u >= 0x2500 && u <= 0x257F) {   // okviri
+    bool h = (u == 0x2500 || u == 0x2501 || u == 0x2550);
+    bool v = (u == 0x2502 || u == 0x2503 || u == 0x2551);
+    tqPut(h ? '-' : v ? '!' : '+');
+    return;
+  }
+  if (u >= 0x2580 && u <= 0x259F) { tqPut('#'); return; }
+  if (u >= 0x300 && u <= 0x36F) return;
+  tqPut('?');
+}
+
+static void termNewline() { tqPut(13); }
+
+static void termAnsiEnd(uint8_t c) {
+  uint16_t n = esNum[0];
+  switch (c) {
+    case 'J': if (n == 2) tqPut(12); break;
+    case 'H': case 'f':
+      if (n > 1) termNewline();
+      break;
+    case 'B': case 'E': termNewline(); break;
+    case 'C':
+      if (n == 0) n = 1;
+      if (n > 32) n = 32;
+      while (n--) tqPut(' ');
+      break;
+    default: break;                   // boje i ostalo se preskace
+  }
+}
+
+static void termChar(uint8_t b) {
+  if (esSt == 1) {                    // iza ESC
+    if (b == '[') { esSt = 2; esPar = 0; esNum[0] = esNum[1] = 0; }
+    else if (b == '(' || b == ')') esSt = 3;
+    else if (b == '~') esSt = 4;
+    else esSt = 0;
+    return;
+  }
+  if (esSt == 3) { esSt = 0; return; }
+  if (esSt >= 4) {                    // ESC ~ g C | P red stupac | R | N
+    switch (esSt) {
+      case 4: esSt = (b == 'g') ? 5 : 0; return;
+      case 5:
+        esSt = 0;
+        if (b != 'C' && b != 'P' && b != 'R' && b != 'N') return;
+        if (!tFull) { tFull = true; tqPut(0x0E); }
+        if (b == 'C') tqPut(12);
+        if (b == 'P') esSt = 6;       // R i N su inverzno: Galaksija to nema
+        return;
+      case 6: tFullRow = b > 15 ? 15 : b; esSt = 7; return;
+      default:
+        esSt = 0;
+        tqPut(0x10); tqPut((uint8_t)(0x20 + tFullRow)); tqPut((uint8_t)(0x20 + (b > 31 ? 31 : b)));
+        return;
+    }
+  }
+  if (esSt == 2) {
+    if (b >= '0' && b <= '9') {
+      if (esPar < 2 && esNum[esPar] < 1000) esNum[esPar] = (uint16_t)(esNum[esPar] * 10 + (b - '0'));
+    } else if (b == ';') { if (esPar < 2) esPar++; }
+    else if (b >= 0x40 && b <= 0x7E) { esSt = 0; termAnsiEnd(b); }
+    else if (b < 0x20) esSt = 0;
+    return;
+  }
+
+  if (tFull && (b >= 0x80 || b == 29 || b == 127)) {
+    lastWasCR = false;
+    if (b == 29) tqPut(29);
+    else if (b == 127) tqPut(8);
+    else tqPut(b <= 0xBF ? b : '?');  // 80-BF su blok-znakovi Galaksije
+    return;
+  }
+
+  if (uLeft) {
+    if ((b & 0xC0) == 0x80) {
+      uCode = (uCode << 6) | (b & 0x3F);
+      if (--uLeft == 0) termUnicode(uCode);
+      return;
+    }
+    uLeft = 0;
+  }
+
+  bool wasCR = lastWasCR;
+  lastWasCR = (b == 13);
+  if (b == 27) { esSt = 1; return; }
+  if (b == 13) { termNewline(); return; }
+  if (b == 10) { if (!wasCR) termNewline(); return; }
+  if (b == 12 || b == 8) { tqPut(b); return; }
+  if (b == 127) { tqPut(8); return; }
+  if (b == 9) { tqPut(' '); tqPut(' '); return; }
+  if (b < 32) return;
+  if (b < 0x80) { termGlyph(b); return; }
+  if ((b & 0xE0) == 0xC0) { uCode = b & 0x1F; uLeft = 1; return; }
+  if ((b & 0xF0) == 0xE0) { uCode = b & 0x0F; uLeft = 2; return; }
+  if ((b & 0xF8) == 0xF0) { uCode = b & 0x07; uLeft = 3; return; }
+}
+
+static void termTelnetAnswer(uint8_t cmd, uint8_t opt) {
+  // na svaku opciju odgovaramo jednom, da ne nastane petlja
+  if (cmd != 0xFB && cmd != 0xFD) return;
+  uint8_t key = opt;
+  if (cmd == 0xFD) key ^= 0x80;
+  if (tnSeen[key >> 5] & (1UL << (key & 31))) return;
+  tnSeen[key >> 5] |= (1UL << (key & 31));
+
+  uint8_t r[3] = { 0xFF, 0, opt };
+  if (cmd == 0xFB) r[1] = (opt == 0 || opt == 1 || opt == 3) ? 0xFD : 0xFE;   // WILL -> DO/DONT
+  else             r[1] = (opt == 0 || opt == 3 || opt == 31) ? 0xFB : 0xFC;  // DO -> WILL/WONT
+  bbsClient.write(r, 3);
+  if (cmd == 0xFD && opt == 31) {     // velicina ekrana
+    const uint8_t naws[9] = { 0xFF, 0xFA, 31, 0, 32, 0, (uint8_t)(tOutsoft ? 16 : 14), 0xFF, 0xF0 };
+    bbsClient.write(naws, 9);
+  }
+}
+
+static void termNetByte(uint8_t b) {
+  switch (tnSt) {
+    case 0: if (b == 0xFF) tnSt = 1; else termChar(b); return;
+    case 1:
+      if (b >= 0xFB && b <= 0xFE) { tnCmd = b; tnSt = 2; }
+      else if (b == 0xFA) tnSt = 3;
+      else tnSt = 0;
+      return;
+    case 2: tnSt = 0; termTelnetAnswer(tnCmd, b); return;
+    case 3: if (b == 0xFF) tnSt = 4; return;           // SB ... IAC SE
+    case 4: tnSt = (b == 0xF0) ? 0 : 3; return;
+  }
+}
+
+// ---------- imenik ----------
+static String termLoadFile(const char* path, const char* def) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return String(def);
+  String s = f.readString();
+  f.close();
+  return s;
+}
+static bool termSaveFile(const char* path, const String& s) {
+  File f = LittleFS.open(path, "w");
+  if (!f) return false;
+  bool ok = f.print(s) == s.length();
+  f.close();
+  return ok;
+}
+
+static bool termDirEntry(uint8_t idx, String& name, String& host, uint16_t& port) {
+  String all = termLoadFile(TERM_DIR_FILE, TERM_DIR_DEFAULT);
+  int pos = 0;
+  while (pos < (int)all.length()) {
+    int e = all.indexOf('\n', pos);
+    if (e < 0) e = all.length();
+    String line = all.substring(pos, e);
+    pos = e + 1;
+    line.trim();
+    int a = line.indexOf('|');
+    if (a <= 0) continue;
+    int b = line.indexOf('|', a + 1);
+    String h = (b < 0) ? line.substring(a + 1) : line.substring(a + 1, b);
+    h.trim();
+    if (h.length() == 0) continue;
+    if (idx--) continue;
+    name = line.substring(0, a); name.trim();
+    host = h;
+    long p = (b < 0) ? 23 : line.substring(b + 1).toInt();
+    port = (p > 0 && p < 65536) ? (uint16_t)p : 23;
+    return true;
+  }
+  return false;
+}
+
+// tekst za ekran Galaksije (velika slova, bez UTF-8 repova)
+static uint8_t termAscii(const String& s, uint8_t* out, uint8_t maxLen) {
+  uint8_t n = 0;
+  for (size_t i = 0; i < s.length() && n < maxLen; i++) {
+    uint8_t c = (uint8_t)s[i];
+    if (c == 0xC4 || c == 0xC5) {
+      if (i + 1 >= s.length()) break;
+      uint8_t d = (uint8_t)s[++i];
+      if (c == 0xC5 && (d == 0xA0 || d == 0xA1)) c = 0x5E;
+      else if (c == 0xC5 && (d == 0xBD || d == 0xBE)) c = 0x5D;
+      else if (c == 0xC4 && (d == 0x8C || d == 0x8D)) c = 0x5B;
+      else if (c == 0xC4 && (d == 0x86 || d == 0x87)) c = 0x5C;
+      else if (c == 0xC4 && (d == 0x90 || d == 0x91)) c = 'D';
+      else c = '?';
+    } else if (c >= 'a' && c <= 'z') c -= 32;
+    if (c < 0x20 || c > 0x5F) continue;
+    out[n++] = c;
+  }
+  return n;
+}
+
+// ---------- veza ----------
+static void termHangup() {
+  bbsClient.stop();
+  tDialPending = false;
+  termResetStream();
+  tState = TS_OFF;
+}
+static void termDial(const String& host, uint16_t port) {
+  termHangup();
+  tHost = host; tPort = port;
+  tState = TS_DIALING;
+  tDialPending = true;
+}
+
+static void termSendText(const uint8_t* p, uint8_t len) {
+  if (tState != TS_ONLINE) return;
+  uint8_t out[TERM_MAXREQ * 2 + 2];
+  uint16_t n = 0;
+  for (uint8_t i = 0; i < len; i++) {
+    uint8_t c = p[i];
+    if (tFull) {                      // taj BBS trazi sam CR i 1D za brisanje
+      static const char yu[] = "CCZS";
+      if (c == 8) c = 29;
+      else if (c >= 0x5B && c <= 0x5E) c = (uint8_t)yu[c - 0x5B];
+      out[n++] = c;
+      continue;
+    }
+    switch (c) {
+      case 13:
+        if (termEnter != 2) out[n++] = 13;
+        if (termEnter != 1) out[n++] = 10;
+        break;
+      case 0x5B: out[n++] = 0xC4; out[n++] = 0x8C; break;
+      case 0x5C: out[n++] = 0xC4; out[n++] = 0x86; break;
+      case 0x5D: out[n++] = 0xC5; out[n++] = 0xBD; break;
+      case 0x5E: out[n++] = 0xC5; out[n++] = 0xA0; break;
+      default:   out[n++] = c;
+    }
+  }
+  if (n) bbsClient.write(out, n);
+}
+
+// ---------- odgovori ----------
+static void termTransmit() {
+  gal.write(tReply, tReplyLen);
+  gal.flush();
+}
+static void termReply(uint8_t type, uint8_t seq, const uint8_t* pay, uint8_t len) {
+  uint8_t n = 0;
+  tReply[n++] = 0; tReply[n++] = 0;
+  tReply[n++] = 0xFF; tReply[n++] = 0xD7;
+  uint8_t start = n;
+  tReply[n++] = type; tReply[n++] = seq; tReply[n++] = len;
+  for (uint8_t i = 0; i < len; i++) tReply[n++] = pay[i];
+  uint8_t s1 = 0x5A, s2 = 0;
+  for (uint8_t i = start; i < n; i++) { s1 = (uint8_t)(s1 + tReply[i]); s2 = (uint8_t)(s2 + s1); }
+  tReply[n++] = s1; tReply[n++] = s2;
+  tReplyLen = n; tReplySeq = seq; tReplyType = type;
+  termTransmit();
+}
+static void termReplyData(uint8_t type, uint8_t seq) {
+  uint8_t pay[TERM_CHUNK + 2] = {0};
+  uint8_t n = 2;
+  while (n < sizeof(pay) && tqCount()) pay[n++] = tqGet();
+  bool more = tqCount() > 0;
+  // prekid javljamo tek kad je sav tekst isporucen
+  bool draining = more && tState == TS_OFF;
+  pay[0] = draining ? (uint8_t)TS_ONLINE : tState;
+  pay[1] = more ? 1 : 0;
+  tReported = pay[0];
+  termReply(type, seq, pay, n);
+}
+
+static void termHandle(uint8_t type, uint8_t seq, const uint8_t* p, uint8_t len) {
+  tLastReq = millis();
+  tRinging = false;
+  delayMicroseconds(300);             // Galaksija prelazi sa slanja na prijem
+
+  if (type != 'I' && tReplyLen && seq == tReplySeq && type == tReplyType) {
+    termTransmit();
+    tLastReq = millis();
+    return;
+  }
+
+  uint8_t pay[TERM_CHUNK + 2] = {0};
+  uint8_t n = 0;
+  switch (type) {
+    case 'I': {
+      termHangup();
+      String s;
+      if (WiFi.getMode() == WIFI_AP)            s = "BEZ WIFI: 192.168.4.1/wifi";
+      else if (WiFi.status() != WL_CONNECTED)   s = "WIFI NIJE SPOJEN";
+      else                                      s = "WEMOS " + WiFi.localIP().toString();
+      n = termAscii(s, pay, 31);
+      termReply(type, seq, pay, n);
+      break;
+    }
+    case 'L': {
+      String name, host; uint16_t port;
+      if (len == 1 && termDirEntry(p[0], name, host, port)) {
+        n = termAscii(name, pay, 28);
+        if (n == 0) pay[n++] = '?';
+      }
+      termReply(type, seq, pay, n);
+      break;
+    }
+    case 'K': {
+      String name, host; uint16_t port;
+      if (len == 1 && termDirEntry(p[0], name, host, port)) termDial(host, port);
+      else { termHangup(); tState = TS_FAILED; }
+      termReply(type, seq, pay, 0);
+      tReported = TS_DIALING;
+      break;
+    }
+    case 'C': {
+      String h; long port = 23;
+      for (uint8_t i = 0; i < len; i++) h += (char)p[i];
+      h.trim(); h.toLowerCase();
+      int c = h.lastIndexOf(':');
+      if (c >= 0) { port = h.substring(c + 1).toInt(); h = h.substring(0, c); h.trim(); }
+      if (h.length() && port > 0 && port < 65536) termDial(h, (uint16_t)port);
+      else { termHangup(); tState = TS_FAILED; }
+      termReply(type, seq, pay, 0);
+      tReported = TS_DIALING;
+      break;
+    }
+    case 'S':
+      termReplyData(type, seq);       // prvo odgovor, mreza zna potrajati
+      termSendText(p, len);
+      break;
+    case 'P':
+      termReplyData(type, seq);
+      break;
+    case 'H':
+      termHangup();
+      tReported = TS_OFF;
+      termReply(type, seq, pay, 0);
+      break;
+    case 'Q':
+      termHangup();
+      tReported = TS_OFF;
+      termReply(type, seq, pay, 0);
+      tReplyLen = 0;
+      mode = MODE_PROTO;
+      break;
+    default: break;
+  }
+  tLastReq = millis();
+}
+
+// ---------- prijem okvira od Galaksije ----------
+static uint8_t trSt = 0, trLen = 0, trIdx = 0;
+static uint8_t trBuf[TERM_MAXREQ + 5];
+
+void termEnterMode() {                // klasicni okvir __TERM2__
+  if (mode != MODE_TERM) {
+    termHangup();
+    tReported = TS_OFF;
+    tReplyLen = 0;
+  }
+  mode = MODE_TERM;
+  trSt = 0;
+  tLastReq = millis();
+}
+
+// vraca true ako je bajt dio TERM2 okvira
+bool termRxByte(uint8_t b) {
+  static uint32_t lastByte = 0;
+  uint32_t now = millis();
+  if (trSt >= 2 && now - lastByte > 50) trSt = 0;     // prekinut okvir
+  lastByte = now;
+  switch (trSt) {
+    case 0: if (b == 0xFF) trSt = 1; return false;
+    case 1:
+      if (b == 0xD7) { trSt = 2; trIdx = 0; return true; }
+      if (b != 0xFF) trSt = 0;
+      return false;
+    default:
+      trBuf[trIdx++] = b;
+      if (trIdx == 3) {
+        trLen = b;
+        if (trLen > TERM_MAXREQ) { trSt = 0; return true; }
+      }
+      if (trIdx >= 3 && trIdx == trLen + 5) {
+        trSt = 0;
+        uint8_t s1 = 0x5A, s2 = 0;
+        for (uint8_t i = 0; i < trLen + 3; i++) { s1 = (uint8_t)(s1 + trBuf[i]); s2 = (uint8_t)(s2 + s1); }
+        if (s1 == trBuf[trLen + 3] && s2 == trBuf[trLen + 4])
+          termHandle(trBuf[0], trBuf[1], trBuf + 3, trLen);
+      }
+      return true;
+  }
+}
+
+// OLD# ili SAVE# dok je Wemos ostao u TERM2 (Galaksija je resetirana)
+bool termIsTapeCommand(uint8_t b) {
+  return trSt == 0 && (b == 0xA3 || b == 0xC7) && millis() - tLastReq > 1000;
+}
+
+// ---------- iz petlje loop() ----------
+void termTick() {
+  if (mode != MODE_TERM) return;
+
+  if (tDialPending) {
+    tDialPending = false;
+    String h = tHost; h.toLowerCase();
+    tOutsoft = (h == OUTSOFT_HOST);
+    tWhy = h + ":" + String((int)tPort);
+    bbsClient.setTimeout(8000);
+    if (bbsClient.connect(h.c_str(), tPort)) {
+      bbsClient.setNoDelay(true);
+      bbsClient.setTimeout(1000);
+      tWhy += " spojeno";
+      termResetStream();
+      tState = TS_ONLINE;
+    } else {
+      tWhy += " odbijeno ili nedostupno";
+      bbsClient.stop();
+      tState = TS_FAILED;
+    }
+  }
+
+  if (tState == TS_ONLINE) {
+    // citaj samo dok ima mjesta: TCP sam zaustavi posiljatelja
+    while (tqFree() >= 40 && bbsClient.available()) {
+      int c = bbsClient.read();
+      if (c < 0) break;
+      termNetByte((uint8_t)c);
+      tLastRx = millis();
+    }
+    if (!bbsClient.connected() && !bbsClient.available()) {
+      bbsClient.stop();
+      tState = TS_OFF;
+    }
+  }
+
+  // zvono
+  uint32_t now = millis();
+  bool news = (tState != tReported) ||
+              tqCount() >= TERM_CHUNK ||
+              (tqCount() > 0 && now - tLastRx >= 15);
+  if (tRinging) {
+    if (gal.available() || now - tRingStart >= TERM_RING_MS) { tRinging = false; return; }
+    const uint8_t z[4] = { 0, 0, 0, 0 };
+    gal.write(z, 4);
+  } else if (news && now - tLastReq >= 5 && now - tRingStart >= TERM_RING_GAP) {
+    tRinging = true;
+    tRingStart = now;
+  } else if (news && now - tLastReq >= 5 && (int32_t)(tLastReq - tRingStart) > 0) {
+    tRinging = true;                  // prethodno zvono je odradjeno
+    tRingStart = now;
+  }
+}
+
+// ---------- web: imenik, ENTER i WiFi ----------
+static String termEsc(const String& s) {
+  String o;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '<') o += "&lt;"; else if (c == '>') o += "&gt;";
+    else if (c == '&') o += "&amp;"; else if (c == '"') o += "&quot;";
+    else o += c;
+  }
+  return o;
+}
+
+void handleBbsPage() {
+  String s = htmlHeader("BBS imenik");
+  s += "<div class='card'><h2>BBS imenik</h2>"
+       "<p>Jedan BBS po retku: <b>IME|adresa|port</b>. Galaksija prikazuje prvih 9.</p>"
+       "<form method='POST' action='/bbs'>"
+       "<textarea name='dir' rows='12' style='width:100%;font-family:inherit'>";
+  s += termEsc(termLoadFile(TERM_DIR_FILE, TERM_DIR_DEFAULT));
+  s += "</textarea><p>ENTER na Galaksiji &scaron;alje: <select name='enter'>";
+  static const char* const names[3] = { "CR LF", "CR", "LF" };
+  for (uint8_t i = 0; i < 3; i++) {
+    s += "<option value='" + String(i) + "'";
+    if (termEnter == i) s += " selected";
+    s += ">" + String(names[i]) + "</option>";
+  }
+  s += "</select></p><button>Spremi</button></form>"
+       "<p>Zadnje spajanje: ";
+  s += tWhy.length() ? termEsc(tWhy) : String("-");
+  s += "</p><p><a href='/'>Natrag</a></p></div></body></html>";
+  server.send(200, "text/html", s);
+}
+void handleBbsSave() {
+  bool ok = true;
+  if (server.hasArg("dir")) {
+    String d = server.arg("dir");
+    d.replace("\r", "");
+    if (d.length() > 2000) { server.send(413, "text/plain", "Popis je predug"); return; }
+    ok = termSaveFile(TERM_DIR_FILE, d);
+  }
+  if (server.hasArg("enter")) {
+    long e = server.arg("enter").toInt();
+    if (e >= 0 && e <= 2) { termEnter = (uint8_t)e; ok = termSaveFile(TERM_OPT_FILE, String(e)) && ok; }
+  }
+  if (!ok) { server.send(500, "text/plain", "Zapis nije uspio"); return; }
+  server.sendHeader("Location", "/bbs");
+  server.send(303);
+}
+
+void handleWifiPage() {
+  String s = htmlHeader("WiFi");
+  s += "<div class='card'><h2>WiFi</h2>"
+       "<p>Samo mre&#382;e na 2,4 GHz. Nakon spremanja Wemos se ponovno pokre&#263;e.</p>"
+       "<form method='POST' action='/wifi'>"
+       "<p>Mre&#382;a: <input name='ssid' maxlength='32'></p>"
+       "<p>Lozinka: <input name='pass' type='password' maxlength='64'></p>"
+       "<button>Spremi</button></form>"
+       "<p><a href='/'>Natrag</a></p></div></body></html>";
+  server.send(200, "text/html", s);
+}
+void handleWifiSave() {
+  String ssid = server.arg("ssid"), pass = server.arg("pass");
+  if (ssid.length() == 0) { server.send(400, "text/plain", "Upisi ime mreze"); return; }
+  if (!termSaveFile(TERM_WIFI_FILE, ssid + "\n" + pass)) { server.send(500, "text/plain", "Zapis nije uspio"); return; }
+  server.send(200, "text/plain", "Spremljeno. Wemos se ponovno pokrece.");
+  delay(500);
+  ESP.restart();
+}
+
+// mreza spremljena preko weba ima prednost pred onom u izvornom kodu
+void termWifi(String& ssid, String& pass) {
+  String w = termLoadFile(TERM_WIFI_FILE, "");
+  int e = w.indexOf('\n');
+  if (e > 0) { ssid = w.substring(0, e); pass = w.substring(e + 1); }
+}
+
+void termSetup() {
+  long e = termLoadFile(TERM_OPT_FILE, "0").toInt();
+  if (e >= 0 && e <= 2) termEnter = (uint8_t)e;
+  server.on("/bbs",  HTTP_GET,  handleBbsPage);
+  server.on("/bbs",  HTTP_POST, handleBbsSave);
+  server.on("/wifi", HTTP_GET,  handleWifiPage);
+  server.on("/wifi", HTTP_POST, handleWifiSave);
+}
