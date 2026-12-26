@@ -758,7 +758,12 @@ DRAWIN: LD      A,(FS)
         LD      DE,INROW
         LD      BC,32
         LDIR
-        RET
+        LD      A,(CURSH)
+        OR      A
+        RET     Z
+        LD      HL,(CURAD)
+        LD      (HL),'_'
+        JP      BLON
 DRIN1:  LD      HL,INROW
         LD      (HL),'>'
         INC     HL
@@ -784,6 +789,10 @@ DI2A:   LD      (HL),A
         INC     HL
         DJNZ    DI2
 DI3:    LD      (HL),'_'
+        LD      (CURAD),HL
+        LD      A,' '
+        LD      (CURCH),A
+        CALL    BLON
 DI4:    INC     HL
         LD      A,H
         CP      2Ah
@@ -904,6 +913,8 @@ ST2:    LD      HL,STATROW+21
 HOMEBAR:
         LD      HL,M_TITLE
         CALL    SETNAME
+        XOR     A
+        LD      (BLACT),A
         LD      A,4             ; 4 = imenik
         LD      (CSTATE),A
         CALL    DRAWBAR         ; u imeniku uvijek, bez obzira na BAR
@@ -1565,18 +1576,50 @@ CURON:  LD      A,(FS)
         LD      (CURAD),HL
         LD      A,1
         LD      (CURSH),A
-        RET
+        JP      BLON
 CUROFF: LD      A,(CURSH)
         OR      A
         RET     Z
         XOR     A
         LD      (CURSH),A
+        LD      (BLACT),A
         LD      HL,(CURAD)
         LD      A,(CURCH)
         LD      (HL),A
         RET
 
-CLS:    LD      HL,VIDEO
+; ------------------------------------------------------------
+; TREPTANJE KURSORA: 16 slika vidljiv, 16 slika skriven (0.32 s)
+;   CURAD = mjesto kursora, CURCH = znak ispod njega
+;   svako crtanje kursora pocinje iznova s vidljivim, pa
+;   kursor pri pisanju ne nestaje
+; ------------------------------------------------------------
+BLON:   PUSH    AF
+        XOR     A
+        LD      (BLCNT),A
+        INC     A
+        LD      (BLACT),A
+        POP     AF
+        RET
+BLINK:  LD      A,(BLACT)
+        OR      A
+        RET     Z
+        LD      HL,BLCNT
+        INC     (HL)
+        LD      A,(HL)
+        AND     0Fh
+        RET     NZ
+        BIT     4,(HL)
+        LD      A,'_'
+        JR      Z,BLINK1
+        LD      A,(CURCH)
+BLINK1: LD      HL,(CURAD)
+        LD      (HL),A
+        RET
+
+CLS:    XOR     A
+        LD      (BLACT),A
+        LD      HL,VIDEO
         LD      BC,512
         JP      BLANK
 
@@ -1590,7 +1633,9 @@ PUTS:   LD      A,(DE)
         JR      PUTS
 
 ; tekst DE na HL, ostatak reda razmaci
-LINE32: LD      B,32
+LINE32: XOR     A               ; poruka u retku: kursor miruje
+        LD      (BLACT),A
+        LD      B,32
 LN1:    LD      A,(DE)
         OR      A
         JR      Z,LN2
@@ -1614,7 +1659,8 @@ WAITKEY:
         JR      Z,WAITKEY
         RET
 
-KEYS:   LD      DE,KEYB+K_LST
+KEYS:   CALL    BLINK
+        LD      DE,KEYB+K_LST
         LD      BC,0            ; B = nova tipka, C = bit 0/1: K1/K2 jos drze
 KY1:    LD      A,(DE)
         RRCA
@@ -2081,6 +2127,8 @@ INSV:   DB      0               ; red 15 je sacuvan ispod poruke
 CURSH:  DB      0               ; kursor je nacrtan
 CURCH:  DB      0
 CURAD:  DW      0
+BLACT:  DB      0               ; 1 = kursor trepti
+BLCNT:  DB      0
 HHEAD:  DW      0               ; sljedeci red u spremniku
 HCNT:   DW      0               ; broj spremljenih redova, do 512
 VOFF:   DW      0               ; za koliko smo redova unatrag

@@ -184,6 +184,7 @@ Made in a simulator with the Galaksija character set. The chat messages are exam
 **Screen**
 - Hi-res title picture; any key skips it
 - 15 text rows with word wrap at 32 columns
+- Blinking cursor that stays visible while you type
 - `--JOŠ--` pause after each full screen, switched off automatically in the Retrocampus chat
 - Scroll back through the last 512 lines, also in chat; new messages wait while you read
 - Optional status bar with the BBS name and connection state
