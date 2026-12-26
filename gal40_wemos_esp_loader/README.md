@@ -156,23 +156,102 @@ to save one.
 
 ---
 
+<a id="bbs-terminal-2"></a>
 ### 6️⃣ BBS Terminal 2 (`gtp/BBS2.gtp`)
 
-A reworked telnet BBS terminal for the Galaksija 40, based on the original `BBS.gtp` client.
+A telnet BBS terminal for the Galaksija 40, based on the original `BBS.gtp` client.
+Tested on a real Galaksija with Retrocampus BBS and Sinclair BBS (OutSoftware).
 
-- Reliable transfer: the Galaksija asks, the ESP answers, and damaged frames are repeated
-- Word wrap at 32 columns, page pause, and scroll-back through 512 lines
-- BBS directory, edited on the ESP page `/bbs`; WiFi can be set on `/wifi`
-- No page pause in the Retrocampus chat
-- Full-screen 32x16 mode for `bbs.outsoftware.it:21422`
-- Hi-res title picture
+#### Screenshots
 
-**Install:** put `galaksija_loader.ino` and `galaksija_term.h` together in one folder named
-`galaksija_loader`, flash the ESP, upload `gtp/BBS2.gtp`, then type `OLD#BBS2` and `RUN`.
-The program uses expansion RAM at `5000-921F` (hex).
+|  |  |
+|---|---|
+| ![Hi-res title picture](img/bbs2-title.png)<br>Hi-res title picture | ![BBS directory](img/bbs2-directory.png)<br>BBS directory |
+| ![Retrocampus chat](img/bbs2-chat.png)<br>Retrocampus chat | ![Scrolling back, with the status bar on](img/bbs2-scroll.png)<br>Scrolling back, with the status bar on |
+| ![Menu (`BRK`)](img/bbs2-menu.png)<br>Menu (`BRK`) | ![Sinclair BBS in full-screen mode](img/bbs2-sinclair.png)<br>Sinclair BBS in full-screen mode |
 
-Keys and full instructions (in Croatian): [`gtp/BBS2.md`](gtp/BBS2.md).
-The source is `gtp/BBS2.asm` (assembles with pasmo).
+Made in a simulator with the Galaksija character set. The chat messages are examples.
+
+#### Features
+
+**Connection**
+- BBS directory with up to 9 entries on screen, plus manual address entry
+- Edit the directory in a browser at `http://<ESP address>/bbs`, one BBS per line: `NAME|address|port`
+- Change the WiFi network at `http://<ESP address>/wifi`, without reflashing
+- Reliable link: the Galaksija asks and the ESP answers, damaged frames are repeated, and text waits until there is room for it
+- ENTER can send CR LF, CR or LF (set on the `/bbs` page)
+
+**Screen**
+- Hi-res title picture; any key skips it
+- 15 text rows with word wrap at 32 columns
+- `--JOŠ--` pause after each full screen, switched off automatically in the Retrocampus chat
+- Scroll back through the last 512 lines, also in chat; new messages wait while you read
+- Optional status bar with the BBS name and connection state
+- Č, Ć, Ž and Š are displayed; other accented letters are shown without accents
+- Full-screen 32x16 mode for `bbs.outsoftware.it`, port `21422`
+
+#### Keys in the directory
+
+| Key | Action |
+|---|---|
+| `1`-`9` | Connect to that BBS |
+| `U` | Type an address, e.g. `BBS.RETROCAMPUS.COM:6561` (port 23 if left out) |
+| `O` | Refresh the list |
+| `I` or `BRK` | Exit to BASIC |
+
+#### Keys while connected
+
+| Key | Action |
+|---|---|
+| `ENTER` | Send the line |
+| `←` | Delete a character |
+| `DEL` | Clear the input line |
+| `→` | Bring back the last line you sent |
+| `↑` / `↓` | Scroll back / forward one line (hold to repeat) |
+| `SHIFT` + `↑` / `↓` | Scroll back / forward one page |
+| `LIST` | Show or hide the status bar |
+| `BRK` | Open the menu |
+| `SHIFT` + `6` | `@` |
+| `SHIFT` + `X` `C` `Z` `S` | `Č` `Ć` `Ž` `Š` (in uppercase mode) |
+
+While scrolling back, `ENTER` or `BRK` returns to the newest text. Typing a letter also returns and
+puts the letter in the input line.
+
+At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest without pausing.
+`↑` scrolls back without ending the pause.
+
+#### Menu (`BRK`)
+
+| Key | Action |
+|---|---|
+| `N`, `ENTER` or `BRK` | Continue |
+| `P` | Disconnect and return to the directory |
+| `I` | Exit to BASIC |
+| `S` | Letters sent as uppercase (`V`) or lowercase (`M`; `SHIFT` gives uppercase). Needed for case-sensitive passwords |
+| `E` | Local echo. Turn it on if you can't see what you send |
+| `T` | Send each key at once, without `ENTER` |
+
+#### Full-screen mode (Sinclair BBS)
+
+Directory entry: `SINCLAIR BBS|bbs.outsoftware.it|21422`
+
+The BBS draws the whole screen, so there is no input line, status bar or pause, and every key is sent
+at once. `BRK` still opens the menu and `↑` still scrolls back. Inverse text is shown as normal text,
+because the Galaksija has no inverse characters.
+
+#### Install
+
+1. Put `galaksija_loader.ino` and `galaksija_term.h` together in one folder named `galaksija_loader`,
+   and flash the ESP.
+2. Upload `gtp/BBS2.gtp` on the ESP web page.
+3. On the Galaksija, type `OLD#BBS2`, then `RUN`.
+
+The program needs expansion RAM: it uses `5000-921F` (hex).
+
+The source is [`gtp/BBS2.asm`](gtp/BBS2.asm)
+(assembles with pasmo; keep `logo.bin` in the same folder).
+
+The title picture uses the hi-res display routine by Tomaž Šolc, in Aleksandar Miladinović's version.
 
 ---
 

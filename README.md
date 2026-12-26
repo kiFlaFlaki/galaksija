@@ -12,6 +12,7 @@ Open-source tools, notes, and demos for the **Galaksija** home computer (1983, Y
 - **[`hires_org_source`](./hires_org_source/)** — original disassembled and commented Galaksija hi-res IM2 driver source with build instructions
 - **[`gal_gtp_builder`](./gal_gtp_builder/)** — script to build Galaksija `.GTP` files from Z80 binaries
 - **[`gal_tapetool`](./gal_tapetool/)** — bidirectional converter between `.GTP` (tape images) and `.WAV` (tape audio) 
+- **[`gal40_wemos_esp_loader`](./gal40_wemos_esp_loader/)** — ESP8266 web loader for the Galaksija 40, with **[BBS Terminal 2](./gal40_wemos_esp_loader/README.md#bbs-terminal-2)**: features, screenshots and keyboard shortcuts
 
 ## License
 
