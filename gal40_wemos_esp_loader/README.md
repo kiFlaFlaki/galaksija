@@ -177,10 +177,11 @@ Tested on a real Galaksija with Retrocampus BBS and Sinclair BBS (OutSoftware).
 | ![Hi-res title picture](img/bbs2-title.png)<br>Hi-res title picture | ![BBS directory](img/bbs2-directory.png)<br>BBS directory |
 | ![Retrocampus BBS, first page](img/bbs2-retrocampus.png)<br>Retrocampus BBS, first page | ![Retrocampus chat](img/bbs2-chat.png)<br>Retrocampus chat |
 | ![Scrolling back, with the status bar on](img/bbs2-scroll.png)<br>Scrolling back, with the status bar on | ![Menu (`BRK`)](img/bbs2-menu.png)<br>Menu (`BRK`) |
-| ![Sinclair BBS in full-screen mode](img/bbs2-sinclair.png)<br>Sinclair BBS in full-screen mode |  |
+| ![Sinclair BBS in full-screen mode](img/bbs2-sinclair.png)<br>Sinclair BBS in full-screen mode | ![Sinclair BBS, first page of guest access](img/bbs2-sinclair-guest.png)<br>Sinclair BBS, first page of guest access |
 
 Made in a simulator with the Galaksija character set. The Retrocampus page uses the menu text from the BBS's
-[source code](https://github.com/sblendorio/petscii-bbs); the chat messages are examples.
+[source code](https://github.com/sblendorio/petscii-bbs), and the Sinclair BBS pages use data received from the live
+BBS. The chat messages are examples.
 
 #### Features
 
