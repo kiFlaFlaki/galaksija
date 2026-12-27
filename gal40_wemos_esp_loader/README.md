@@ -21,6 +21,8 @@ These headers are used in the sketch (they come with the ESP8266 core and Little
 ```cpp
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
+#include <ESP8266mDNS.h>
+#include <ESP8266NetBIOS.h>
 #include <FS.h>
 #include <LittleFS.h>
 #include <SoftwareSerial.h>
@@ -151,6 +153,7 @@ You should now see the **ESP Web Loader page**.
 - **Programs:** upload `.gtp` files (or drag them onto the page), download and delete them, and see the free storage
 - **BBS directory:** name, address and port for each BBS in BBS Terminal 2
 - **Quick texts:** up to 9 texts per BBS, opened from the BBS directory page
+- **Connection data:** the first 1024 bytes of the last BBS connection, for finding problems
 - **WiFi:** change the network without reflashing
 - Modes, options and connection details are on the side of the Programs page
 
@@ -217,6 +220,7 @@ BBS. The chat messages and quick texts are examples.
 - Reconnect with one key after a dropped or failed connection; the scrollback is kept
 - Idle connections are checked about once a minute, which prevents some drops and detects dead links
 - ENTER can send CR LF, CR or LF (set on the `/bbs` page)
+- Handles the different line endings that BBSes use, without extra blank lines
 
 **Screen**
 - Hi-res title picture; any key skips it
@@ -321,6 +325,20 @@ Programs that use character codes 96-127, or a few of those above 191, will look
 
 The `a`-`z` letters and `\ [ | ] ~` come from [Galaksija-Resources](https://github.com/DigitalVS/Galaksija-Resources)
 by Vitomir Spasojević ([MIT license](font/LICENSE-font.txt)). `č ć ž š đ Đ ' { } ^ @` and the backtick were added for BBS2.
+
+#### If a BBS skips a question
+
+Some BBSes, such as Particles, take a single key as the answer. An `ENTER` after it then answers the next
+question too.
+
+1. On the `/bbs` page, set **ENTER on the Galaksija sends** to `CR`.
+2. Before the questions, press `BRK`, `T`, `N`. Each key is now sent at once, so answer with one key and no `ENTER`.
+3. Press `BRK`, `T`, `N` again before you type your name.
+
+On Particles, answer `N`, `N`, `N`, `4` to get plain text in 40 columns.
+
+If something else looks wrong, open `http://<ESP address>/trace`. It shows what the BBS and the Galaksija sent
+each other. If you logged in, it can include your password, so check it before you share it.
 
 #### Install
 

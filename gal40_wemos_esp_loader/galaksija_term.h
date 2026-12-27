@@ -38,7 +38,23 @@ static uint8_t  tq[TQ_SZ];
 static uint16_t tqHead = 0, tqTail = 0;
 static uint16_t tqCount() { return (uint16_t)((tqHead + TQ_SZ - tqTail) % TQ_SZ); }
 static uint16_t tqFree()  { return (uint16_t)(TQ_SZ - 1 - tqCount()); }
+// Kraj reda: CR, LF, CR LF, LF CR, CR 0 LF i CR CR LF svi su jedan novi red.
+static uint8_t nlSt = 0;              // 1 = zadnji je bio CR, 2 = sam LF
+static uint8_t nlPend = 0;            // CR iza CR: prazan red, osim ako stigne LF
+static bool    nlText = false;        // u ovom redu vec nesto pise
+static void tqPut(uint8_t b);
+static void nlFlush() {
+  uint8_t n = nlPend;
+  nlPend = 0;
+  while (n--) tqPut(13);
+}
 static void tqPut(uint8_t b) {
+  if (b == 13) nlText = false;
+  else {
+    if (nlPend) nlFlush();
+    nlSt = 0;
+    nlText = b >= 0x20;
+  }
   uint16_t n = (uint16_t)((tqHead + 1) % TQ_SZ);
   if (n == tqTail) return;            // ne dogadja se: citamo samo dok ima mjesta
   tq[tqHead] = b; tqHead = n;
@@ -73,12 +89,35 @@ static uint8_t  esSt = 0, esPar = 0;
 static uint16_t esNum[2];
 static uint32_t uCode = 0;
 static uint8_t  uLeft = 0;
-static bool     lastWasCR = false;
+
+// ---------- zapis pocetka veze, za web stranicu /trace ----------
+static const uint16_t TRACE_SZ = 1024;
+static uint8_t  trcBuf[TRACE_SZ];
+static uint8_t  trcFlag[TRACE_SZ / 4];  // 2 bita: 1 = salje Galaksija, 2 = prije toga stanka
+static uint16_t trcN = 0;
+static uint32_t trcLast = 0;
+static void traceReset() {
+  trcN = 0; trcLast = millis();
+  memset(trcFlag, 0, sizeof(trcFlag));
+}
+static void traceByte(uint8_t b, bool tx) {
+  if (trcN >= TRACE_SZ) return;
+  uint32_t now = millis();
+  uint8_t f = (tx ? 1 : 0) | (now - trcLast >= 400 ? 2 : 0);
+  trcLast = now;
+  trcFlag[trcN >> 2] |= (uint8_t)(f << ((trcN & 3) * 2));
+  trcBuf[trcN++] = b;
+}
+static void termWrite(const uint8_t* p, uint16_t n) {
+  for (uint16_t i = 0; i < n; i++) traceByte(p[i], true);
+  bbsClient.write(p, n);
+}
 
 static void termResetStream() {
   tqHead = tqTail = 0;
-  tnSt = 0; esSt = 0; uLeft = 0; lastWasCR = false; tFull = false;
+  tnSt = 0; esSt = 0; uLeft = 0; nlSt = 0; nlPend = 0; nlText = false; tFull = false;
   memset(tnSeen, 0, sizeof(tnSeen));
+  traceReset();
 }
 
 static uint8_t termMap(uint8_t c) {   // ASCII -> znakovi Galaksije, 0 = nema ga
@@ -162,16 +201,33 @@ static void termUnicode(uint32_t u) {
   tqPut('?');
 }
 
-static void termNewline() { tqPut(13); }
+static void termNewline() { nlFlush(); nlSt = 0; tqPut(13); }
+static void termCR() {
+  if (nlSt == 2) { nlSt = 0; return; }              // LF CR
+  if (nlSt == 1) { if (nlPend < 8) nlPend++; return; }
+  tqPut(13);
+  nlSt = 1;
+}
+static void termLF() {
+  if (nlSt == 1) {                                  // CR LF, CR CR LF
+    nlPend = nlPend ? (uint8_t)(nlPend - 1) : 0;
+    nlFlush();
+    nlSt = 0;
+    return;
+  }
+  tqPut(13);
+  nlSt = 2;
+}
 
 static void termAnsiEnd(uint8_t c) {
   uint16_t n = esNum[0];
   switch (c) {
     case 'J': if (n == 2) tqPut(12); break;
     case 'H': case 'f':
-      if (n > 1) termNewline();
+      if (n > 1 && nlText) termNewline();           // red je vec prazan: ne treba novi
       break;
-    case 'B': case 'E': termNewline(); break;
+    case 'B': termLF(); break;
+    case 'E': termNewline(); break;
     case 'C':
       if (n == 0) n = 1;
       if (n > 32) n = 32;
@@ -217,7 +273,6 @@ static void termChar(uint8_t b) {
   }
 
   if (tFull && (b >= 0x80 || b == 29 || b == 127)) {
-    lastWasCR = false;
     if (b == 29) tqPut(29);
     else if (b == 127) tqPut(8);
     else tqPut(b <= 0xBF ? b : '?');  // 80-BF su blok-znakovi Galaksije
@@ -233,11 +288,9 @@ static void termChar(uint8_t b) {
     uLeft = 0;
   }
 
-  bool wasCR = lastWasCR;
-  lastWasCR = (b == 13);
   if (b == 27) { esSt = 1; return; }
-  if (b == 13) { termNewline(); return; }
-  if (b == 10) { if (!wasCR) termNewline(); return; }
+  if (b == 13) { termCR(); return; }
+  if (b == 10) { termLF(); return; }
   if (b == 12 || b == 8) { tqPut(b); return; }
   if (b == 127) { tqPut(8); return; }
   if (b == 9) { tqPut(' '); tqPut(' '); return; }
@@ -259,10 +312,10 @@ static void termTelnetAnswer(uint8_t cmd, uint8_t opt) {
   uint8_t r[3] = { 0xFF, 0, opt };
   if (cmd == 0xFB) r[1] = (opt == 0 || opt == 1 || opt == 3) ? 0xFD : 0xFE;   // WILL -> DO/DONT
   else             r[1] = (opt == 0 || opt == 3 || opt == 31) ? 0xFB : 0xFC;  // DO -> WILL/WONT
-  bbsClient.write(r, 3);
+  termWrite(r, 3);
   if (cmd == 0xFD && opt == 31) {     // velicina ekrana
     const uint8_t naws[9] = { 0xFF, 0xFA, 31, 0, 32, 0, (uint8_t)(tOutsoft ? 16 : 14), 0xFF, 0xF0 };
-    bbsClient.write(naws, 9);
+    termWrite(naws, 9);
   }
 }
 
@@ -437,7 +490,7 @@ static void termSendText(const uint8_t* p, uint8_t len) {
       default:   out[n++] = c;
     }
   }
-  if (n) bbsClient.write(out, n);
+  if (n) termWrite(out, n);
 }
 
 // brzi tekst ide tocno kako je upisan, a iza njega ENTER
@@ -465,7 +518,7 @@ static void termSendQuick(uint8_t idx) {
   }
   if (tFull || termEnter != 2) t += '\r';
   if (!tFull && termEnter != 1) t += '\n';
-  bbsClient.write((const uint8_t*)t.c_str(), t.length());
+  termWrite((const uint8_t*)t.c_str(), (uint16_t)t.length());
 }
 
 // ---------- odgovori ----------
@@ -664,6 +717,7 @@ void termTick() {
     while (tqFree() >= 40 && bbsClient.available()) {
       int c = bbsClient.read();
       if (c < 0) break;
+      traceByte((uint8_t)c, false);
       termNetByte((uint8_t)c);
       tLastRx = millis();
     }
@@ -733,7 +787,7 @@ void handleBbsPage() {
   }
   out(F("</ul><h2>Last connection</h2><p>"));
   out(tWhy.length() ? termEsc(tWhy) : String("None since the Wemos started."));
-  out(F("</p><script>(function(){var t=document.querySelector('textarea'),R=document.getElementById('rows'),A=document.getElementById('add');"
+  out(F("</p><p><a href='/trace'>Show the connection data</a></p><script>(function(){var t=document.querySelector('textarea'),R=document.getElementById('rows'),A=document.getElementById('add');"
         "function el(p,v,n,m){var i=document.createElement('input');i.value=v||'';i.placeholder=p;i.setAttribute('aria-label',n);i.maxLength=m;return i}"
         "function num(){[].forEach.call(R.querySelectorAll('.bbs:not(.head)'),function(r,i){r.firstChild.textContent=i<9?i+1:''})}"
         "function row(a){var d=document.createElement('div'),s=document.createElement('span'),b=document.createElement('button');d.className='bbs';"
@@ -767,6 +821,34 @@ void handleBbsSave() {
   if (!ok) { messagePage(500, "The directory was not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
   server.sendHeader("Location", "/bbs?saved=1");
   server.send(303);
+}
+
+void handleTracePage() {
+  pageStart("Connection data", 'b');
+  out(F("<h1>Connection data</h1><p class='soft'>The first 1024 bytes of the last connection, as they came and went. "
+        "BBS is what the BBS sent, GAL is what the Galaksija sent.</p>"
+        "<p>This can include a password if you logged in. Check it before you share it.</p><pre style='overflow-x:auto'>"));
+  String hex, txt;
+  uint8_t n = 0, dir = 0;
+  for (uint16_t i = 0; i <= trcN; i++) {
+    uint8_t f = i < trcN ? (trcFlag[i >> 2] >> ((i & 3) * 2)) & 3 : 2;
+    if (n && (n == 16 || (f & 2) || (f & 1) != dir)) {
+      while (n++ < 16) hex += "   ";
+      out(String(dir ? "GAL " : "BBS ") + hex + " " + termEsc(txt) + "\n");
+      hex = ""; txt = ""; n = 0;
+    }
+    if (i == trcN) break;
+    if ((f & 2) && i) out("--- pause ---\n");
+    dir = f & 1;
+    char h[5];
+    snprintf(h, sizeof(h), "%02X ", trcBuf[i]);
+    hex += h;
+    txt += (trcBuf[i] >= 32 && trcBuf[i] < 127) ? (char)trcBuf[i] : '.';
+    n++;
+  }
+  if (!trcN) out(F("Nothing yet. Connect to a BBS first."));
+  out(F("</pre><p><a href='/trace'>Refresh</a> &nbsp; <a href='/bbs'>Back to the directory</a></p>"));
+  pageEnd();
 }
 
 void handleQuickPage() {
@@ -850,6 +932,7 @@ void termSetup() {
   if (e >= 0 && e <= 2) termEnter = (uint8_t)e;
   server.on("/bbs",  HTTP_GET,  handleBbsPage);
   server.on("/bbs",  HTTP_POST, handleBbsSave);
+  server.on("/trace", HTTP_GET,  handleTracePage);
   server.on("/quick", HTTP_GET,  handleQuickPage);
   server.on("/quick", HTTP_POST, handleQuickSave);
   server.on("/wifi", HTTP_GET,  handleWifiPage);
