@@ -1,5 +1,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
+#include <ESP8266mDNS.h>
+#include <ESP8266NetBIOS.h>
 #include <FS.h>
 #include <LittleFS.h>
 #include <SoftwareSerial.h>
@@ -7,6 +9,9 @@
 // ===================== WiFi =====================
 const char* WIFI_SSID = "_ADD_YOUR_WIFI_SSID_";
 const char* WIFI_PASS = "_ADD_YOUR_WIFI_PASSWORD_";
+
+// Ime na lokalnoj mrezi: http://galaksija.local, u Windowsima i http://galaksija/
+const char* NET_NAME  = "GALAKSIJA";
 
 const char* AP_SSID   = "GALAKSIJA-LOADER";
 const char* AP_PASS   = "12345678";
@@ -1599,6 +1604,7 @@ void handleRoot() {
   out(optLink("log", optLogSerial, "Serial log"));
 
   out("</section><section><h2>Connection</h2><dl><dt>Web address</dt><dd>" + deviceBaseURL() +
+      (tNamed ? "<br>http://galaksija.local/" : "") +
       "</dd><dt>TCP port</dt><dd>2323</dd><dt>Protocol</dt><dd>" + modeName() +
       (useShortProto ? ", short frames" : ", classic frames") + "</dd></dl></section>");
 
@@ -1722,6 +1728,7 @@ bool connectSTAorFallbackAP() {
   WiFi.setAutoReconnect(true);
 
   WiFi.mode(WIFI_STA);
+  WiFi.hostname(NET_NAME);            // ime u popisu uredjaja na routeru
   String ssid = WIFI_SSID, pass = WIFI_PASS;
   termWifi(ssid, pass);
   WiFi.begin(ssid.c_str(), pass.c_str());
@@ -1754,6 +1761,14 @@ bool connectSTAorFallbackAP() {
   Serial.println(AP_SSID);
   Serial.println("AP IP: 192.168.4.1");
   return false;
+}
+
+// Uz IP adresu Wemos se javlja i na ime NET_NAME
+void startNetName() {
+  tNamed = MDNS.begin(NET_NAME);
+  if (tNamed) MDNS.addService("http", "tcp", 80);
+  NBNS.begin(NET_NAME);
+  Serial.println(tNamed ? "Name: http://galaksija.local/" : "Name: mDNS failed, use the IP address");
 }
 
 // ===================== BBS ENQ tick =====================
@@ -1801,6 +1816,7 @@ void setup() {
 
   connectSTAorFallbackAP();
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
+  startNetName();
 
   server.on("/", HTTP_GET, handleRoot);
   server.on("/style.css", HTTP_GET, []() { sendAsset("text/css", WEB_CSS); });
@@ -1829,6 +1845,7 @@ void setup() {
 
 void loop() {
   server.handleClient();
+  MDNS.update();
 
   handleGalaksijaIO();   // PROTO + G40 control sniff
   termTick();            // TERM2

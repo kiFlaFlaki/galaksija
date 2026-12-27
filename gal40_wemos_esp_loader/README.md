@@ -94,19 +94,37 @@ const char* WIFI_PASS = "YOUR_PASSWORD";
 
 ---
 
-### 2️⃣ Find the ESP’s IP address
+### 2️⃣ Find the ESP on your network
 
-If it connects to your Wi‑Fi, look it up using one of these methods:
+The ESP announces itself as **GALAKSIJA**, so you can usually open it by name:
+
+```
+http://galaksija.local
+```
+
+On Windows, `http://galaksija/` usually works too. Some older Android phones don't support `.local` names.
+
+If the name doesn't work, look up the IP address using one of these methods:
 
 - Check the **router’s device list**
 - Use the **FING** mobile app (Android/iOS) to scan your network
 - Watch the serial monitor — the IP is printed at boot
+- Start BBS Terminal 2 on the Galaksija — its directory screen shows the name and the IP
+
+If you run more than one, change `NET_NAME` near the top of `galaksija_loader.ino`. The web page and the Galaksija
+screen will still show `galaksija.local`, because that text is fixed.
 
 ---
 
 ### 3️⃣ Open the Web Loader
 
 Open any browser (Chrome, Edge, Firefox, Safari) and go to:
+
+```
+http://galaksija.local
+```
+
+or use the IP address:
 
 ```
 http://<ESP_IP_ADDRESS>

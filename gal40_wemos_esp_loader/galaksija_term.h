@@ -48,6 +48,7 @@ static uint8_t tqGet() {
 }
 
 // ---------- stanje ----------
+static bool     tNamed = false;       // javlja se i kao galaksija.local
 static uint8_t  tState = TS_OFF, tReported = TS_OFF;
 static bool     tDialPending = false;
 static String   tHost;
@@ -450,7 +451,7 @@ static void termHandle(uint8_t type, uint8_t seq, const uint8_t* p, uint8_t len)
       String s;
       if (WiFi.getMode() == WIFI_AP)            s = "BEZ WIFI: 192.168.4.1/wifi";
       else if (WiFi.status() != WL_CONNECTED)   s = "WIFI NIJE SPOJEN";
-      else                                      s = "WEMOS " + WiFi.localIP().toString();
+      else                                      s = (tNamed ? "GALAKSIJA.LOCAL " : "WEMOS ") + WiFi.localIP().toString();  // stane i najdulja adresa: 31 znak
       n = termAscii(s, pay, 31);
       termReply(type, seq, pay, n);
       break;
@@ -756,7 +757,7 @@ void handleWifiSave() {
   if (ssid.length() == 0) { messagePage(400, "Enter the network name", "<a href='/wifi'>Back to WiFi</a>", 'w'); return; }
   if (!termSaveFile(TERM_WIFI_FILE, ssid + "\n" + pass)) { messagePage(500, "The network was not saved", "The storage may be full. Delete a program and try again.", 'w'); return; }
   messagePage(200, "Network saved", "The Wemos is restarting and will connect to " + termEsc(ssid) +
-              ". Its address may change. The directory screen on the Galaksija shows the new one.", 'w');
+              ". Its address may change. The directory screen on the Galaksija shows the new one. You can also use http://galaksija.local.", 'w');
   delay(500);
   ESP.restart();
 }
