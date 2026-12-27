@@ -126,8 +126,13 @@ You should now see the **ESP Web Loader page**.
 |---|---|
 | ![BBS directory page](img/web-directory.png) | ![Programs page on a phone](img/web-phone.png) |
 
+**Quick texts for a BBS**
+
+![Quick texts page](img/web-quick.png)
+
 - **Programs:** upload `.gtp` files (or drag them onto the page), download and delete them, and see the free storage
 - **BBS directory:** name, address and port for each BBS in BBS Terminal 2
+- **Quick texts:** up to 9 texts per BBS, opened from the BBS directory page
 - **WiFi:** change the network without reflashing
 - Modes, options and connection details are on the side of the Programs page
 
@@ -178,10 +183,11 @@ Tested on a real Galaksija with Retrocampus BBS and Sinclair BBS (OutSoftware).
 | ![Retrocampus BBS, first page](img/bbs2-retrocampus.png)<br>Retrocampus BBS, first page | ![Retrocampus chat](img/bbs2-chat.png)<br>Retrocampus chat |
 | ![Scrolling back, with the status bar on](img/bbs2-scroll.png)<br>Scrolling back, with the status bar on | ![Menu (`BRK`)](img/bbs2-menu.png)<br>Menu (`BRK`) |
 | ![Sinclair BBS in full-screen mode](img/bbs2-sinclair.png)<br>Sinclair BBS in full-screen mode | ![Sinclair BBS, first page of guest access](img/bbs2-sinclair-guest.png)<br>Sinclair BBS, first page of guest access |
+| ![Quick texts](img/bbs2-quick.png)<br>Quick texts (`BRK`, then `B`) |  |
 
 Made in a simulator with the Galaksija character set. The Retrocampus page uses the menu text from the BBS's
 [source code](https://github.com/sblendorio/petscii-bbs), and the Sinclair BBS pages use data received from the live
-BBS. The chat messages are examples.
+BBS. The chat messages and quick texts are examples.
 
 #### Features
 
@@ -190,12 +196,15 @@ BBS. The chat messages are examples.
 - Edit the directory in a browser at `http://<ESP address>/bbs`
 - Change the WiFi network at `http://<ESP address>/wifi`, without reflashing
 - Reliable link: the Galaksija asks and the ESP answers, damaged frames are repeated, and text waits until there is room for it
+- Reconnect with one key after a dropped or failed connection; the scrollback is kept
+- Idle connections are checked about once a minute, which prevents some drops and detects dead links
 - ENTER can send CR LF, CR or LF (set on the `/bbs` page)
 
 **Screen**
 - Hi-res title picture; any key skips it
 - 16 text rows with word wrap at 32 columns
 - You type right after the BBS prompt, such as the `:` in chat; if a message arrives while you type, your text moves down below it
+- Quick texts: up to 9 saved texts per BBS, sent with `BRK` and a number
 - Blinking cursor that stays visible while you type
 - `--JOŠ--` pause after each full screen, switched off automatically in the Retrocampus chat
 - Scroll back through the last 512 lines, also in chat; new messages wait while you read
@@ -224,6 +233,7 @@ BBS. The chat messages are examples.
 | `SHIFT` + `↑` / `↓` | Scroll back / forward one page |
 | `LIST` | Show or hide the status bar |
 | `BRK` | Open the menu |
+| `BRK`, then `1`-`9` | Send a quick text |
 | `SHIFT` + `6` | `@` |
 | `SHIFT` + `X` `C` `Z` `S` | `Č` `Ć` `Ž` `Š` (in uppercase mode) |
 
@@ -239,10 +249,27 @@ At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest wi
 |---|---|
 | `N`, `ENTER` or `BRK` | Continue |
 | `P` | Disconnect and return to the directory |
+| `1`-`9` | Send that quick text |
+| `B` | Show the list of quick texts |
 | `I` | Exit to BASIC |
 | `S` | Letters sent as uppercase (`V`) or lowercase (`M`; `SHIFT` gives uppercase). Needed for case-sensitive passwords |
 | `E` | Local echo. Turn it on if you can't see what you send |
 | `T` | Send each key at once, without `ENTER` |
+
+#### Quick texts
+
+Open `http://<ESP address>/bbs`, choose a BBS under **Quick texts** and save up to 9 texts of up to
+60 characters. While connected, `BRK` and a number sends the text with ENTER, exactly as saved.
+Anything you've already typed is sent in front of it.
+
+Quick texts belong to the BBS address and port, so enter them again if you change either one.
+Don't save passwords there: anyone on your network can open the page.
+
+#### Reconnect
+
+When a connection drops or fails, `R` connects to the same BBS again and `BRK` returns to the directory.
+Other letters and numbers do nothing, and `↑` still scrolls back. The earlier text stays until you connect
+from the directory.
 
 #### Full-screen mode (Sinclair BBS)
 
@@ -256,7 +283,7 @@ because the Galaksija has no inverse characters.
 
 1. Put `galaksija_loader.ino` and `galaksija_term.h` together in one folder named `galaksija_loader`,
    and flash the ESP.
-2. Upload `gtp/BBS2.gtp` on the ESP web page.
+2. Upload `gtp/BBS2.gtp` on the ESP web page. Always update the firmware and `BBS2.gtp` together.
 3. On the Galaksija, type `OLD#BBS2`, then `RUN`.
 
 The program needs expansion RAM: it uses `5000-923F` (hex).

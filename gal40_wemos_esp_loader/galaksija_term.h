@@ -8,6 +8,7 @@
 //
 // Upiti: I info, L n stavka imenika, K n spoji stavku, C host:port,
 //        P upit, S tekst, H prekid veze, Q kraj (natrag u PROTO)
+//        G n brzi tekst za ekran, V n [unos] posalji unos + brzi tekst
 // ============================================================
 #pragma once
 
@@ -283,6 +284,31 @@ static bool termDirEntry(uint8_t idx, String& name, String& host, uint16_t& port
   return false;
 }
 
+// ---------- brzi tekstovi: 9 po BBS-u, svaki u svojem retku ----------
+static const uint8_t TERM_QUICK_MAX = 180;    // bajtova po tekstu (60 znakova)
+static String tQuick;                         // tekstovi BBS-a na koji smo spojeni
+static String tQuickFile;
+
+static String termQuickPath(const String& host, uint16_t port) {
+  String k = host + ":" + String((int)port);
+  k.toLowerCase();
+  uint32_t h = 2166136261UL;
+  for (size_t i = 0; i < k.length(); i++) h = (h ^ (uint8_t)k[i]) * 16777619UL;
+  char n[20];
+  snprintf(n, sizeof(n), "/q%08lx.cfg", (unsigned long)h);
+  return String(n);
+}
+static String termQuickText(const String& all, uint8_t idx) {
+  int pos = 0;
+  while (idx--) {
+    pos = all.indexOf('\n', pos);
+    if (pos < 0) return String();
+    pos++;
+  }
+  int e = all.indexOf('\n', pos);
+  return e < 0 ? all.substring(pos) : all.substring(pos, e);
+}
+
 // tekst za ekran Galaksije (velika slova, bez UTF-8 repova)
 static uint8_t termAscii(const String& s, uint8_t* out, uint8_t maxLen) {
   uint8_t n = 0;
@@ -344,6 +370,34 @@ static void termSendText(const uint8_t* p, uint8_t len) {
     }
   }
   if (n) bbsClient.write(out, n);
+}
+
+// brzi tekst ide tocno kako je upisan, a iza njega ENTER
+static void termSendQuick(uint8_t idx) {
+  if (tState != TS_ONLINE) return;
+  String t = termQuickText(tQuick, idx);
+  if (!t.length()) return;
+  if (tFull) {                        // OutSoftware: samo ASCII
+    String a;
+    for (size_t i = 0; i < t.length(); i++) {
+      uint8_t c = (uint8_t)t[i];
+      if (c < 0x80) { a += (char)c; continue; }
+      if ((c != 0xC4 && c != 0xC5) || i + 1 >= t.length()) continue;
+      uint8_t d = (uint8_t)t[++i];
+      if (c == 0xC4 && (d == 0x8C || d == 0x86)) a += 'C';
+      else if (c == 0xC4 && (d == 0x8D || d == 0x87)) a += 'c';
+      else if (c == 0xC4 && d == 0x90) a += 'D';
+      else if (c == 0xC4 && d == 0x91) a += 'd';
+      else if (c == 0xC5 && d == 0xA0) a += 'S';
+      else if (c == 0xC5 && d == 0xA1) a += 's';
+      else if (c == 0xC5 && d == 0xBD) a += 'Z';
+      else if (c == 0xC5 && d == 0xBE) a += 'z';
+    }
+    t = a;
+  }
+  if (tFull || termEnter != 2) t += '\r';
+  if (!tFull && termEnter != 1) t += '\n';
+  bbsClient.write((const uint8_t*)t.c_str(), t.length());
 }
 
 // ---------- odgovori ----------
@@ -434,6 +488,14 @@ static void termHandle(uint8_t type, uint8_t seq, const uint8_t* p, uint8_t len)
       termReplyData(type, seq);       // prvo odgovor, mreza zna potrajati
       termSendText(p, len);
       break;
+    case 'G':
+      if (len == 1 && p[0] < 9) n = termAscii(termQuickText(tQuick, p[0]), pay, 60);
+      termReply(type, seq, pay, n);
+      break;
+    case 'V':
+      termReplyData(type, seq);
+      if (len >= 1 && p[0] < 9) { termSendText(p + 1, (uint8_t)(len - 1)); termSendQuick(p[0]); }
+      break;
     case 'P':
       termReplyData(type, seq);
       break;
@@ -512,9 +574,12 @@ void termTick() {
     String h = tHost; h.toLowerCase();
     tOutsoft = (h == OUTSOFT_HOST);
     tWhy = h + ":" + String((int)tPort);
+    tQuickFile = termQuickPath(h, tPort);
+    tQuick = termLoadFile(tQuickFile.c_str(), "");
     bbsClient.setTimeout(8000);
     if (bbsClient.connect(h.c_str(), tPort)) {
       bbsClient.setNoDelay(true);
+      bbsClient.keepAlive(60, 15, 4); // odrzava vezu u mirovanju i otkriva mrtvu
       bbsClient.setTimeout(1000);
       tWhy += " connected";
       termResetStream();
@@ -584,7 +649,18 @@ void handleBbsPage() {
   for (uint8_t i = 0; i < 3; i++)
     out("<option value='" + String((int)i) + (termEnter == i ? "' selected>" : "'>") + names[i] + "</option>");
   out(F("</select></label><br><span class='soft'>If a BBS skips pages, try CR.</span></p>"
-        "<div class='bar'><button>Save directory</button></div></form><h2>Last connection</h2><p>"));
+        "<div class='bar'><button>Save directory</button></div></form>"
+        "<h2>Quick texts</h2><p class='soft'>Save up to 9 texts for each BBS and send them from the Galaksija with BRK and a number.</p><ul class='files'>"));
+  { String name, host; uint16_t port;
+    for (uint8_t i = 0; i < 40 && termDirEntry(i, name, host, port); i++) {
+      uint8_t n = 0;
+      String q = termLoadFile(termQuickPath(host, port).c_str(), "");
+      for (uint8_t k = 0; k < 9; k++) if (termQuickText(q, k).length()) n++;
+      out("<li><a class='name' href='/quick?n=" + String((int)i) + "'>" + termEsc(name) + "</a><span class='size'>" +
+          (n ? String((int)n) + (n == 1 ? " text" : " texts") : String("None yet")) + "</span></li>");
+    }
+  }
+  out(F("</ul><h2>Last connection</h2><p>"));
   out(tWhy.length() ? termEsc(tWhy) : String("None since the Wemos started."));
   out(F("</p><script>(function(){var t=document.querySelector('textarea'),R=document.getElementById('rows'),A=document.getElementById('add');"
         "function el(p,v,n,m){var i=document.createElement('input');i.value=v||'';i.placeholder=p;i.setAttribute('aria-label',n);i.maxLength=m;return i}"
@@ -615,6 +691,50 @@ void handleBbsSave() {
   }
   if (!ok) { messagePage(500, "The directory was not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
   server.sendHeader("Location", "/bbs?saved=1");
+  server.send(303);
+}
+
+void handleQuickPage() {
+  String name, host; uint16_t port;
+  long i = server.arg("n").toInt();
+  if (i < 0 || i > 39 || !termDirEntry((uint8_t)i, name, host, port)) {
+    messagePage(404, "That BBS is not in the directory", "<a href='/bbs'>Back to the directory</a>", 'b'); return;
+  }
+  String q = termLoadFile(termQuickPath(host, port).c_str(), "");
+  pageStart("Quick texts", 'b');
+  if (server.hasArg("saved")) out(F("<p class='note'>Quick texts saved. You can use them right away.</p>"));
+  out("<h1>Quick texts for " + termEsc(name) + "</h1>");
+  out(F("<p class='soft'>While connected, press BRK and a number to send that text with ENTER. BRK and B shows the list. "
+        "Anything you have already typed is sent in front of it.</p>"
+        "<p>Don't save passwords here. Anyone on your network can open this page.</p><form method='POST' action='/quick'>"));
+  out("<input type='hidden' name='n' value='" + String((int)i) + "'><input type='hidden' name='to' value='" +
+      termEsc(host) + ":" + String((int)port) + "'>");
+  for (uint8_t k = 0; k < 9; k++) {
+    String d((int)(k + 1));
+    out("<label class='field'>Text " + d + "<input name='t" + d + "' maxlength='60' autocapitalize='none' autocomplete='off' value='" +
+        termEsc(termQuickText(q, k)) + "'></label>");
+  }
+  out(F("<div class='bar'><button>Save quick texts</button><a href='/bbs'>Back to the directory</a></div></form>"));
+  pageEnd();
+}
+void handleQuickSave() {
+  String name, host; uint16_t port;
+  long i = server.arg("n").toInt();
+  if (i < 0 || i > 39 || !termDirEntry((uint8_t)i, name, host, port) || server.arg("to") != host + ":" + String((int)port)) {
+    messagePage(409, "The directory has changed", "Open the quick texts again from the <a href='/bbs'>BBS directory</a>.", 'b'); return;
+  }
+  String all;
+  for (uint8_t k = 1; k <= 9; k++) {
+    String v = server.arg("t" + String((int)k)), c;
+    for (size_t x = 0; x < v.length(); x++) if ((uint8_t)v[x] >= 0x20 && (uint8_t)v[x] != 0x7F) c += v[x];
+    if (c.length() > TERM_QUICK_MAX) { messagePage(413, "One of the texts is too long", "Text " + String((int)k) + " can have at most 60 characters. Go back and shorten it.", 'b'); return; }
+    c.trim();
+    all += c; all += '\n';
+  }
+  String path = termQuickPath(host, port);
+  if (!termSaveFile(path.c_str(), all)) { messagePage(500, "The texts were not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
+  if (path == tQuickFile) tQuick = all;         // vrijede i u otvorenoj vezi
+  server.sendHeader("Location", "/quick?saved=1&n=" + String((int)i));
   server.send(303);
 }
 
@@ -653,6 +773,8 @@ void termSetup() {
   if (e >= 0 && e <= 2) termEnter = (uint8_t)e;
   server.on("/bbs",  HTTP_GET,  handleBbsPage);
   server.on("/bbs",  HTTP_POST, handleBbsSave);
+  server.on("/quick", HTTP_GET,  handleQuickPage);
+  server.on("/quick", HTTP_POST, handleQuickSave);
   server.on("/wifi", HTTP_GET,  handleWifiPage);
   server.on("/wifi", HTTP_POST, handleWifiSave);
 }

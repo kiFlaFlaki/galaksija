@@ -417,7 +417,13 @@ MAN2:   LD      A,(INLEN)
         CALL    INTOTX
 
 ; ---- biranje -----------------------------------------------
-DIAL:   CALL    RPC
+DIAL:   LD      HL,0
+        LD      (HCNT),HL       ; nova veza, prazan spremnik
+        LD      HL,TXBUF        ; zapamti upit za ponovno spajanje
+        LD      DE,LASTRQ
+        LD      BC,MAXIN+7
+        LDIR
+DIALGO: CALL    RPC
         JP      C,DIRECT
         LD      A,(FS)
         OR      A
@@ -437,9 +443,6 @@ DIAL1:  CALL    CLSALL
         LD      (NEWS),A
         LD      (CHAT),A
         LD      (CHATPOS),A
-        LD      H,A
-        LD      L,A
-        LD      (HCNT),HL       ; nova veza, prazan spremnik
         CALL    NEWPAGE
         LD      A,1
         LD      (CSTATE),A
@@ -457,7 +460,7 @@ MAIN:   EI
         CALL    KEYS
         OR      A
         CALL    NZ,ONKEY
-        LD      A,(ACTION)      ; 1 = natrag u imenik, 2 = izlaz
+        LD      A,(ACTION)      ; 1 = imenik, 2 = izlaz, 3 = spoji opet
         OR      A
         JR      NZ,DOACT
 
@@ -484,6 +487,20 @@ DOACT:  LD      B,A
         LD      (ACTION),A
         DEC     B
         JP      Z,DIRECT
+        DEC     B
+        JR      Z,QUIT
+
+        ; 3 = spoji se opet na isti BBS; procitani tekst ostaje
+        CALL    MSGOFF
+        CALL    CUROFF
+        CALL    INERASE
+        CALL    HSCREEN
+        LD      HL,LASTRQ
+        LD      DE,TXBUF
+        LD      BC,MAXIN+7
+        LDIR
+        JP      DIALGO
+
 QUIT:   LD      A,'Q'           ; Wemos se vraca na OLD# i SAVE#
         CALL    REQ0
         LD      A,1
@@ -573,8 +590,16 @@ NS1:    PUSH    DE
         CALL    MSGOFF
         CALL    INERASE
         POP     DE
-        CALL    PROMPT
-        LD      A,1
+NS2:    PUSH    DE              ; samo R i BRK: tko upravo pise,
+        CALL    PROMPT          ; ne smije slucajno izgubiti ekran
+        POP     DE
+        LD      B,3
+        CP      'R'
+        JR      Z,NS3
+        CP      C_BRK
+        JR      NZ,NS2
+        LD      B,1
+NS3:    LD      A,B
         LD      (ACTION),A
         RET
 
@@ -671,7 +696,7 @@ SENDIT: LD      A,(CSTATE)
         CALL    NEWPAGE
         LD      A,'S'
         CALL    INTOTX
-        CALL    RPC
+SENDX:  CALL    RPC
         JR      C,SI9
         LD      A,(FS)          ; u punom ekranu ispisuje samo BBS
         OR      A
@@ -946,7 +971,13 @@ MN1:    CALL    WAITKEY
         JR      Z,MNHANG
         CP      'I'
         JR      Z,MNQUIT
-        CP      'N'
+        CP      'B'
+        JP      Z,MNLIST
+        CP      '1'
+        JR      C,MN2
+        CP      '9'+1
+        JP      C,MNQCK
+MN2:    CP      'N'
         JR      Z,MNBACK
         CP      C_CR
         JR      Z,MNBACK
@@ -962,7 +993,7 @@ MNBACK: XOR     A
 MNTOG:  LD      A,(HL)
         XOR     1
         LD      (HL),A
-        JR      MENU2
+        JP      MENU2
 MNHANG: XOR     A
         LD      (BARLCK),A
         LD      A,'H'
@@ -974,6 +1005,155 @@ MNHANG: XOR     A
 MNQUIT: LD      A,2
         LD      (ACTION),A
         RET
+MNQCK:  PUSH    AF
+        CALL    MNBACK
+        POP     AF
+        SUB     '1'
+        JP      QSEND
+MNLIST: CALL    MNBACK
+
+; ============================================================
+; BRZI TEKSTOVI (upisuju se na web stranici, cuva ih Wemos)
+;   BRK pa 1-9 odmah salje tekst, BRK pa B pokaze popis
+;   upit G n = tekst za ekran, V n [unos] = posalji unos + tekst
+; ============================================================
+QLIST:  LD      A,1
+        LD      (BARLCK),A
+        LD      DE,M_QKEY
+        CALL    INMSG
+        LD      HL,VIDEO
+        LD      DE,SAVESCR
+        LD      BC,15*32
+        LDIR
+        LD      HL,VIDEO
+        LD      BC,15*32
+        CALL    BLANK
+        LD      DE,M_QTIT
+        LD      HL,VIDEO+32+1
+        CALL    PUTS
+        XOR     A
+        LD      (QKN),A
+        LD      (QKCNT),A
+QL1:    LD      A,(QKN)
+        CALL    QGET
+        JP      C,QCLOSE
+        LD      A,(RXBUF+2)
+        OR      A
+        JR      Z,QL2           ; prazno mjesto
+        CALL    RXTERM
+        XOR     A
+        LD      (RXPAY+29),A    ; ostatak reda
+        INC     A
+        LD      (QKCNT),A
+        LD      A,(QKN)
+        ADD     A,3
+        CALL    ROWADR
+        INC     HL
+        LD      A,(QKN)
+        ADD     A,'1'
+        LD      (HL),A
+        INC     HL
+        INC     HL
+        LD      DE,RXPAY
+        CALL    PUTS
+QL2:    LD      HL,QKN
+        INC     (HL)
+        LD      A,(HL)
+        CP      9
+        JR      C,QL1
+        LD      A,(QKCNT)
+        OR      A
+        JR      NZ,QL3
+        LD      DE,M_QNO        ; nema nijednog: gdje se upisuju
+        LD      HL,VIDEO+3*32
+        CALL    PUTS
+        LD      DE,INFO
+        LD      HL,VIDEO+7*32+1
+        CALL    PUTS
+QL3:    LD      DE,M_QKEY
+        CALL    INMSG
+QL4:    CALL    WAITKEY
+        CP      C_BRK
+        JR      Z,QCLOSE
+        CP      C_CR
+        JR      Z,QCLOSE
+        SUB     '1'
+        CP      9
+        JR      NC,QL4
+        PUSH    AF
+        CALL    QCLOSE
+        POP     AF
+
+; QSEND: posalji brzi tekst A (0-8), iza onoga sto je vec upisano
+QSEND:  LD      (QKN),A
+        CALL    QGET
+        RET     C
+        LD      A,(RXBUF+2)
+        OR      A
+        JP      Z,QLIST         ; prazno mjesto: pokazi popis
+        LD      A,(CSTATE)
+        CP      2
+        RET     NZ
+        LD      A,'V'
+        CALL    REQ0
+        LD      A,(QKN)
+        LD      (TXPAY),A
+        LD      A,(INLEN)
+        LD      C,A
+        LD      B,0
+        INC     A
+        LD      (TXBUF+2),A
+        LD      HL,INBUF
+        LD      DE,TXPAY+1
+        DEC     A
+        JR      Z,QS1
+        LDIR
+QS1:    LD      A,(INLEN)       ; na ekranu: unos i tekst, najvise MAXIN
+        LD      E,A
+        LD      D,0
+        LD      A,MAXIN
+        SUB     E
+        LD      HL,RXBUF+2
+        CP      (HL)
+        JR      C,QS2
+        LD      A,(HL)
+QS2:    LD      HL,INBUF
+        ADD     HL,DE
+        EX      DE,HL
+        LD      HL,RXPAY
+        LD      C,A
+        LD      B,0
+        OR      A
+        JR      Z,QS3
+        LDIR
+QS3:    LD      HL,INLEN
+        ADD     A,(HL)
+        LD      (HL),A
+        CALL    DRAWIN
+        CALL    INTERM          ; HL = iza zadnjeg znaka
+        LD      (HL),C_CR
+        LD      HL,INLEN
+        INC     (HL)
+        CALL    NEWPAGE
+        JP      SENDX
+
+QCLOSE: LD      HL,SAVESCR
+        LD      DE,VIDEO
+        LD      BC,15*32
+        LDIR
+        XOR     A
+        LD      (BARLCK),A
+        JP      DRAWIN
+
+QGET:   PUSH    AF
+        LD      A,'G'
+        CALL    REQ0
+        POP     AF
+        LD      (TXPAY),A
+        LD      A,1
+        LD      (TXBUF+2),A
+        JP      RPC
+
 MNFLAG: OR      A
         LD      (HL),B
         RET     Z
@@ -2237,13 +2417,18 @@ M_ADR:  DB      "ADRESA BBS-A                    "
 M_CONN: DB      " SPAJANJE ",0
 M_ONL:  DB      " SPOJENO ",0
 M_OFFL: DB      " PREKID ",0
-M_LOST: DB      "VEZA JE PREKINUTA.  TIPKA=IMENIK",0
-M_FAIL: DB      "SPAJANJE NIJE USPJELO.     TIPKA",0
+M_LOST: DB      "VEZA PREKINUTA R=OPET BRK=IMENIK",0
+M_FAIL: DB      "NIJE USPJELO  R=OPET  BRK=IMENIK",0
 M_NORSP:DB      "WEMOS NE ODGOVARA.   BRK=PREKINI",0
 M_MORE: DB      "--JO",5Eh,"--  TIPKA=DALJE BRK=SVE",0
 M_CHAT: DB      "** BBS CHAT",0
 M_CLS:  DB      "/CLS",0
-M_MENU1:DB      "N NASTAVI  P PREKINI  I IZLAZ",0
+M_MENU1:DB      "N DALJE P PREKID B BRZO I IZLAZ",0
+M_QTIT: DB      "BRZI TEKSTOVI",0
+M_QKEY: DB      "BROJ = PO",5Eh,"ALJI     BRK = NATRAG",0
+M_QNO:  DB      " NEMA IH ZA OVAJ BBS.           "
+        DB      "                                "
+        DB      " UPI",5Eh,"I IH U PREGLEDNIKU, /BBS:",0
 M_MENU2:DB      "S SLOVA:   E JEKA:   T TIPKE:",0
 
 ; ============================================================
@@ -2293,6 +2478,9 @@ INLEN:  DB      0
 OLDLEN: DB      0
 NAME:   DS      19
 INFO:   DS      32
+QKN:    DB      0               ; brzi tekst: broj, ima li ih
+QKCNT:  DB      0
+LASTRQ: DS      MAXIN+7         ; zadnji upit za spajanje
 WORDBUF:DS      32
 INBUF:  DS      MAXIN+2
 OLDBUF: DS      MAXIN+2
