@@ -535,8 +535,18 @@ LV2:    CALL    CLS
 ;   podaci: stanje, zastavice (bit 0 = ima jos), tekst
 ; ============================================================
 TAKE:   LD      A,(RXPAY+1)
+        LD      B,A
         AND     1
         LD      (NEWS),A
+        LD      A,B             ; bit 1: u racunalu je EPROM s malim slovima
+        RRCA
+        AND     1
+        LD      HL,CASE
+        CP      (HL)
+        JR      Z,TK0
+        LD      (HL),A
+        LD      (LOWER),A       ; tada se i pise malim slovima
+TK0:
         LD      A,(RXPAY)
         CP      2
         CALL    Z,NEWSTATE      ; "spojeno" prije teksta
@@ -710,10 +720,8 @@ SENDX:  CALL    RPC
         LD      HL,INBUF
 SI1:    LD      A,(HL)
         INC     HL
-        CP      61h             ; mala slova prikazi kao velika
-        JR      C,SI1A
-        SUB     20h
-SI1A:   PUSH    HL
+        CALL    DISP
+   PUSH    HL
         PUSH    BC
         CALL    PUTC
         POP     BC
@@ -791,6 +799,39 @@ MAPCASE:
         ADD     A,20h
         RET
 
+; DISP: kod upisanog znaka -> znak na ekranu; cuva BC, DE i HL
+;   bez EPROM-a s malim slovima sve se vidi kao velika slova
+DISP:   CP      '@'
+        RET     C
+        PUSH    HL
+        LD      HL,CASE
+        BIT     0,(HL)
+        POP     HL
+        JR      Z,DSP1
+        CP      '@'
+        RET     NZ
+        LD      A,0C8h          ; pravi znak @
+        RET
+DSP1:   CP      61h
+        RET     C
+        CP      0C0h
+        JR      C,DSP2
+        AND     7Fh             ; DB-DE: domaca slova
+        CP      42h
+        RET     NC
+        LD      A,'D'           ; C0, C1: slovo dj
+        RET
+DSP2:   SUB     20h
+        RET
+
+; UPPER: a-z -> A-Z, ostalo isto
+UPPER:  CP      61h
+        RET     C
+        CP      7Bh
+        RET     NC
+        SUB     20h
+        RET
+
 ; INTERM: nula na kraj INBUF
 INTERM: LD      A,(INLEN)
         LD      E,A
@@ -852,10 +893,8 @@ DRI3:   LD      (INADR),HL
         JR      Z,DRI6
 DRI4:   LD      A,(DE)
         INC     DE
-        CP      61h
-        JR      C,DRI5
-        SUB     20h
-DRI5:   LD      (HL),A
+        CALL    DISP
+   LD      (HL),A
         INC     HL
         DJNZ    DRI4
 DRI6:   LD      (HL),'_'
@@ -912,10 +951,8 @@ DI1:    LD      A,B
         JR      Z,DI3
 DI2:    LD      A,(DE)
         INC     DE
-        CP      61h
-        JR      C,DI2A
-        SUB     20h
-DI2A:   LD      (HL),A
+        CALL    DISP
+   LD      (HL),A
         INC     HL
         DJNZ    DI2
 DI3:    LD      (HL),'_'
@@ -1438,6 +1475,7 @@ CHATIN: LD      C,A             ; cuva A
         LD      HL,M_CHAT
         ADD     HL,DE
         LD      A,C
+        CALL    UPPER
         CP      (HL)
         JR      Z,CHI1
         LD      E,D             ; ne slaze se: ispocetka,
@@ -1469,10 +1507,13 @@ CHATOUT:
         POP     AF
         LD      (COL),A
         LD      DE,M_CLS
-CHO1:   LD      A,(DE)
+CHO1:   LD      A,(HL)
+        CALL    UPPER
+        LD      C,A
+        LD      A,(DE)
         OR      A
         RET     Z               ; bio je /cls: i dalje smo u chatu
-        CP      (HL)
+        CP      C
         INC     HL
         INC     DE
         JR      Z,CHO1
@@ -2061,11 +2102,11 @@ KYR1:   LD      B,A
 DECODE: CP      1Bh
         JR      C,KLET
         CP      1Fh
-        JR      C,KARR
+        JP      C,KARR
         CP      K_BRK
-        JR      Z,KBRK
+        JP      Z,KBRK
         CP      K_DEL
-        JR      Z,KDEL
+        JP      Z,KDEL
         CP      K_LST
         JP      Z,BARTOG
         SUB     1Fh             ; znamenke i znakovi: tablica parova
@@ -2081,7 +2122,33 @@ KD1:    LD      HL,KEYTAB
         LD      A,(HL)
         RET
 KLET:   ADD     A,40h
+        LD      HL,KEYB+K_RPT   ; REPT (Insert) + X C Z S D = domaca slova
+        BIT     0,(HL)
+        JR      NZ,KLET1
+        LD      HL,YUTAB
+KYU1:   CP      (HL)
+        INC     HL
+        JR      Z,KYU2
+        INC     HL
+        BIT     7,(HL)
+        JR      Z,KYU1
+        JR      KLET1
+KYU2:   LD      C,(HL)          ; veliko slovo
+        LD      A,(LOWER)
+        OR      A
+        LD      A,C
+        RET     Z
         LD      HL,SHIFT
+        BIT     0,(HL)
+        RET     Z
+        CP      0C1h
+        JR      Z,KYU3
+        OR      80h             ; 5B-5E -> DB-DE
+        RET
+KYU3:   DEC     A               ; C1 -> C0
+        RET
+YUTAB:  DB      'X',5Bh,'C',5Ch,'Z',5Dh,'S',5Eh,'D',0C1h,0FFh
+KLET1:  LD      HL,SHIFT
         BIT     0,(HL)
         RET     NZ
         LD      B,A             ; SHIFT + X C Z S = domaca slova
@@ -2435,6 +2502,7 @@ M_MENU2:DB      "S SLOVA:   E JEKA:   T TIPKE:",0
 ; PROMJENJIVE
 ; ============================================================
 LOWER:  DB      0               ; 1 = salji mala slova
+CASE:   DB      0               ; 1 = ekran ima mala slova (javlja Wemos)
 ECHO:   DB      0               ; 1 = sam ispisi poslano
 KEYMODE:DB      0               ; 1 = svaka tipka odmah
 SEQ:    DB      0

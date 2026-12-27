@@ -29,6 +29,8 @@ enum TermState : uint8_t { TS_OFF = 0, TS_DIALING = 1, TS_ONLINE = 2, TS_FAILED 
 
 // 0 = CR LF, 1 = CR, 2 = LF
 uint8_t termEnter = 0;
+// 1 = u Galaksiji 2024 je EPROM s malim slovima (font/)
+bool termLower = false;
 
 // ---------- red cekanja prema Galaksiji ----------
 static const uint16_t TQ_SZ = 1024;
@@ -79,7 +81,23 @@ static void termResetStream() {
   memset(tnSeen, 0, sizeof(tnSeen));
 }
 
-static void termGlyph(uint8_t c) {    // ASCII -> znakovi Galaksije
+static uint8_t termMap(uint8_t c) {   // ASCII -> znakovi Galaksije, 0 = nema ga
+  if (termLower) {
+    switch (c) {
+      case '\\': return 0x60;
+      case '[':  return 0x7B;
+      case '|':  return 0x7C;
+      case ']':  return 0x7D;
+      case '~':  return 0x7E;
+      case '\'': return 0xC2;
+      case '`':  return 0xC3;
+      case '{':  return 0xC4;
+      case '}':  return 0xC5;
+      case '^':  return 0xC6;
+      case '@':  return 0xC8;
+    }
+    if (c >= 'a' && c <= 'z') return c;
+  }
   if (c >= 'a' && c <= 'z') c -= 32;
   switch (c) {
     case '[': case '{':  c = '('; break;
@@ -89,11 +107,27 @@ static void termGlyph(uint8_t c) {    // ASCII -> znakovi Galaksije
     case '|':            c = '!'; break;
     case '~': case '^':  c = '-'; break;
   }
-  if (c >= 0x20 && c <= 0x5F) tqPut(c);
+  return (c >= 0x20 && c <= 0x5F) ? c : 0;
+}
+static void termGlyph(uint8_t c) {
+  c = termMap(c);
+  if (c) tqPut(c);
 }
 
 static void termUnicode(uint32_t u) {
   if (u < 0x80) { termGlyph((uint8_t)u); return; }
+  if (termLower) {
+    switch (u) {
+      case 0x10D: tqPut(0xDB); return;
+      case 0x107: tqPut(0xDC); return;
+      case 0x17E: tqPut(0xDD); return;
+      case 0x161: tqPut(0xDE); return;
+      case 0x111: tqPut(0xC0); return;
+      case 0x110: tqPut(0xC1); return;
+      case 0xDF:  tqPut('s'); tqPut('s'); return;
+      case 0x2018: case 0x2019: tqPut(0xC2); return;
+    }
+  }
   switch (u) {
     case 0x160: case 0x161: tqPut(0x5E); return;             // S kvacica
     case 0x10C: case 0x10D: tqPut(0x5B); return;             // C kvacica
@@ -112,7 +146,9 @@ static void termUnicode(uint32_t u) {
   if (u >= 0xC0 && u <= 0xFF) {       // latinica s naglascima
     static const char L1[] = "AAAAAAACEEEEIIIIDNOOOOO*OUUUUYTS"
                              "AAAAAAACEEEEIIIIDNOOOOO/OUUUUYTY";
-    tqPut((uint8_t)L1[u - 0xC0]);
+    uint8_t l = (uint8_t)L1[u - 0xC0];
+    if (termLower && u >= 0xE0 && l >= 'A' && l <= 'Z') l += 32;
+    tqPut(l);
     return;
   }
   if (u >= 0x2500 && u <= 0x257F) {   // okviri
@@ -310,6 +346,28 @@ static String termQuickText(const String& all, uint8_t idx) {
   return e < 0 ? all.substring(pos) : all.substring(pos, e);
 }
 
+// brzi tekst za ekran, i s malim slovima ako ih ekran ima
+static uint8_t termAscii(const String& s, uint8_t* out, uint8_t maxLen);
+static uint8_t termScreen(const String& s, uint8_t* out, uint8_t maxLen) {
+  if (!termLower) return termAscii(s, out, maxLen);
+  uint8_t n = 0;
+  for (size_t i = 0; i < s.length() && n < maxLen; i++) {
+    uint8_t c = (uint8_t)s[i];
+    if (c < 0x80) c = termMap(c);
+    else if ((c == 0xC4 || c == 0xC5) && i + 1 < s.length()) {
+      uint8_t d = (uint8_t)s[++i];
+      static const uint8_t T[10][3] = {
+        {0xC4,0x8C,0x5B}, {0xC4,0x8D,0xDB}, {0xC4,0x86,0x5C}, {0xC4,0x87,0xDC}, {0xC4,0x90,0xC1},
+        {0xC4,0x91,0xC0}, {0xC5,0xBD,0x5D}, {0xC5,0xBE,0xDD}, {0xC5,0xA0,0x5E}, {0xC5,0xA1,0xDE} };
+      uint8_t g = '?';
+      for (uint8_t k = 0; k < 10; k++) if (T[k][0] == c && T[k][1] == d) g = T[k][2];
+      c = g;
+    } else continue;
+    if (c) out[n++] = c;
+  }
+  return n;
+}
+
 // tekst za ekran Galaksije (velika slova, bez UTF-8 repova)
 static uint8_t termAscii(const String& s, uint8_t* out, uint8_t maxLen) {
   uint8_t n = 0;
@@ -355,6 +413,9 @@ static void termSendText(const uint8_t* p, uint8_t len) {
       static const char yu[] = "CCZS";
       if (c == 8) c = 29;
       else if (c >= 0x5B && c <= 0x5E) c = (uint8_t)yu[c - 0x5B];
+      else if (c >= 0xDB && c <= 0xDE) c = (uint8_t)(yu[c - 0xDB] + 32);
+      else if (c == 0xC0) c = 'd';
+      else if (c == 0xC1) c = 'D';
       out[n++] = c;
       continue;
     }
@@ -367,6 +428,12 @@ static void termSendText(const uint8_t* p, uint8_t len) {
       case 0x5C: out[n++] = 0xC4; out[n++] = 0x86; break;
       case 0x5D: out[n++] = 0xC5; out[n++] = 0xBD; break;
       case 0x5E: out[n++] = 0xC5; out[n++] = 0xA0; break;
+      case 0xDB: out[n++] = 0xC4; out[n++] = 0x8D; break;
+      case 0xDC: out[n++] = 0xC4; out[n++] = 0x87; break;
+      case 0xDD: out[n++] = 0xC5; out[n++] = 0xBE; break;
+      case 0xDE: out[n++] = 0xC5; out[n++] = 0xA1; break;
+      case 0xC0: out[n++] = 0xC4; out[n++] = 0x91; break;
+      case 0xC1: out[n++] = 0xC4; out[n++] = 0x90; break;
       default:   out[n++] = c;
     }
   }
@@ -427,7 +494,7 @@ static void termReplyData(uint8_t type, uint8_t seq) {
   // prekid javljamo tek kad je sav tekst isporucen
   bool draining = more && tState == TS_OFF;
   pay[0] = draining ? (uint8_t)TS_ONLINE : tState;
-  pay[1] = more ? 1 : 0;
+  pay[1] = (more ? 1 : 0) | (termLower ? 2 : 0);
   tReported = pay[0];
   termReply(type, seq, pay, n);
 }
@@ -490,7 +557,7 @@ static void termHandle(uint8_t type, uint8_t seq, const uint8_t* p, uint8_t len)
       termSendText(p, len);
       break;
     case 'G':
-      if (len == 1 && p[0] < 9) n = termAscii(termQuickText(tQuick, p[0]), pay, 60);
+      if (len == 1 && p[0] < 9) n = termScreen(termQuickText(tQuick, p[0]), pay, 60);
       termReply(type, seq, pay, n);
       break;
     case 'V':
@@ -649,7 +716,10 @@ void handleBbsPage() {
   static const char* const names[3] = { "CR LF", "CR", "LF" };
   for (uint8_t i = 0; i < 3; i++)
     out("<option value='" + String((int)i) + (termEnter == i ? "' selected>" : "'>") + names[i] + "</option>");
-  out(F("</select></label><br><span class='soft'>If a BBS skips pages, try CR.</span></p>"
+  out(F("</select></label><br><span class='soft'>If a BBS skips pages, try CR.</span></p>"));
+  out(String("<p><label>Screen letters <select name='lower'><option value='0'") + (termLower ? "" : " selected") +
+      ">Uppercase only</option><option value='1'" + (termLower ? " selected" : "") + ">Upper and lower case</option></select></label>");
+  out(F("<br><span class='soft'>Lower case needs a Galaksija 2024 with the BBS2 character EPROM. With the standard EPROM, small letters show as wrong characters.</span></p>"
         "<div class='bar'><button>Save directory</button></div></form>"
         "<h2>Quick texts</h2><p class='soft'>Save up to 9 texts for each BBS and send them from the Galaksija with BRK and a number.</p><ul class='files'>"));
   { String name, host; uint16_t port;
@@ -688,7 +758,11 @@ void handleBbsSave() {
   }
   if (server.hasArg("enter")) {
     long e = server.arg("enter").toInt();
-    if (e >= 0 && e <= 2) { termEnter = (uint8_t)e; ok = termSaveFile(TERM_OPT_FILE, String(e)) && ok; }
+    if (e >= 0 && e <= 2) {
+      termEnter = (uint8_t)e;
+      if (server.hasArg("lower")) termLower = server.arg("lower") == "1";
+      ok = termSaveFile(TERM_OPT_FILE, String(e) + (termLower ? "\n1\n" : "\n0\n")) && ok;
+    }
   }
   if (!ok) { messagePage(500, "The directory was not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
   server.sendHeader("Location", "/bbs?saved=1");
@@ -770,7 +844,9 @@ void termWifi(String& ssid, String& pass) {
 }
 
 void termSetup() {
-  long e = termLoadFile(TERM_OPT_FILE, "0").toInt();
+  String o = termLoadFile(TERM_OPT_FILE, "0");
+  long e = o.toInt();
+  termLower = o.indexOf("\n1") >= 0;
   if (e >= 0 && e <= 2) termEnter = (uint8_t)e;
   server.on("/bbs",  HTTP_GET,  handleBbsPage);
   server.on("/bbs",  HTTP_POST, handleBbsSave);

@@ -201,7 +201,7 @@ Tested on a real Galaksija with Retrocampus BBS and Sinclair BBS (OutSoftware).
 | ![Retrocampus BBS, first page](img/bbs2-retrocampus.png)<br>Retrocampus BBS, first page | ![Retrocampus chat](img/bbs2-chat.png)<br>Retrocampus chat |
 | ![Scrolling back, with the status bar on](img/bbs2-scroll.png)<br>Scrolling back, with the status bar on | ![Menu (`BRK`)](img/bbs2-menu.png)<br>Menu (`BRK`) |
 | ![Sinclair BBS in full-screen mode](img/bbs2-sinclair.png)<br>Sinclair BBS in full-screen mode | ![Sinclair BBS, first page of guest access](img/bbs2-sinclair-guest.png)<br>Sinclair BBS, first page of guest access |
-| ![Quick texts](img/bbs2-quick.png)<br>Quick texts (`BRK`, then `B`) |  |
+| ![Quick texts](img/bbs2-quick.png)<br>Quick texts (`BRK`, then `B`) | ![Chat with lowercase letters](img/bbs2-lowercase.png)<br>Lowercase letters, with the new character EPROM |
 
 Made in a simulator with the Galaksija character set. The Retrocampus page uses the menu text from the BBS's
 [source code](https://github.com/sblendorio/petscii-bbs), and the Sinclair BBS pages use data received from the live
@@ -228,6 +228,7 @@ BBS. The chat messages and quick texts are examples.
 - Scroll back through the last 512 lines, also in chat; new messages wait while you read
 - Optional status bar with the BBS name and connection state
 - Č, Ć, Ž and Š are displayed; other accented letters are shown without accents
+- Lowercase letters, including č, ć, ž, š and đ, on a Galaksija 2024 with the [new character EPROM](#lowercase)
 - Full-screen 32x16 mode for `bbs.outsoftware.it`, port `21422`
 
 #### Keys in the directory
@@ -254,6 +255,7 @@ BBS. The chat messages and quick texts are examples.
 | `BRK`, then `1`-`9` | Send a quick text |
 | `SHIFT` + `6` | `@` |
 | `SHIFT` + `X` `C` `Z` `S` | `Č` `Ć` `Ž` `Š` (in uppercase mode) |
+| `REPT` + `X` `C` `Z` `S` `D` | `č` `ć` `ž` `š` `đ` in lowercase mode, capitals with `SHIFT` or in uppercase mode (`REPT` is `Insert` on the Galaksija 2024) |
 
 While scrolling back, `ENTER` or `BRK` returns to the newest text. Typing a letter also returns and
 adds the letter to what you're typing.
@@ -296,6 +298,29 @@ Directory entry: name `SINCLAIR BBS`, address `bbs.outsoftware.it`, port `21422`
 The BBS draws the whole screen, so there is no status bar or pause, and every key is sent
 at once. `←` or `DEL` deletes a character, `BRK` still opens the menu and `↑` still scrolls back. Inverse text is shown as normal text,
 because the Galaksija has no inverse characters.
+
+<a id="lowercase"></a>
+#### Lowercase letters (Galaksija 2024)
+
+The standard character EPROM has no lowercase letters. The Galaksija 2024 can show them with a different
+font in chip **U4** (27C256).
+
+1. Read your current U4 with an EPROM programmer and save a copy. Keep the original chip.
+2. Write [`font/chargen_lowercase_27C256.bin`](font/chargen_lowercase_27C256.bin) to another 27C256.
+   It holds the same 4 KB font 8 times to fill the chip. The font on its own is
+   [`font/chargen_lowercase_4K.rom`](font/chargen_lowercase_4K.rom).
+3. Switch the power off and swap the chips. Match the notch on the old chip.
+4. To test it, type `BYTE &2900,97` in BASIC. A small `a` means the new font works, a `!` means the old one is still in use.
+5. On the ESP's `/bbs` page, set **Screen letters** to "Upper and lower case" and press **Save directory**.
+
+BBS2 then switches to lowercase mode by itself: you type small letters, and `SHIFT` gives capitals.
+`S` in the menu switches back to capitals. With the standard EPROM, leave the setting on "Uppercase only".
+
+BASIC still types only capitals. Capitals, digits and block graphics are the same as in the standard font.
+Programs that use character codes 96-127, or a few of those above 191, will look different.
+
+The `a`-`z` letters and `\ [ | ] ~` come from [Galaksija-Resources](https://github.com/DigitalVS/Galaksija-Resources)
+by Vitomir Spasojević ([MIT license](font/LICENSE-font.txt)). `č ć ž š đ Đ ' { } ^ @` and the backtick were added for BBS2.
 
 #### Install
 
