@@ -138,13 +138,7 @@ firmware running on a computer.
 
 ### 4️⃣ Upload your GTP files
 
-Click:
-
-```
-Upload file
-```
-
-Select your `.GTP` files — they will be stored in the ESP filesystem.
+On the Programs page, choose your `.GTP` files and press **Upload**. They will be stored in the ESP filesystem.
 
 You can also view or delete uploaded files directly from the page.
 
