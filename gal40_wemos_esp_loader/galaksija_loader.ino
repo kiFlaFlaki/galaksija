@@ -1001,7 +1001,11 @@ void handleShortPayloadFromGal(const uint8_t *payload, uint8_t len) {
 }
 
 // ===================== TERM2 (BBS2.gtp) =====================
-String htmlHeader(const String& title);
+// dijelovi web stranice (nize, "Web UI")
+void pageStart(const char* title, char nav);
+void pageEnd();
+void messagePage(int code, const char* title, const String& text, char nav);
+static inline void out(const String& s) { server.sendContent(s); }
 #include "galaksija_term.h"
 
 // ===================== Handle frames from Gal (classic 16-byte) =====================
@@ -1479,22 +1483,46 @@ void handleBbsFeed() {
 // ===================== Web UI =====================
 File uploadFile;
 
-String htmlHeader(const String& title) {
-  String css =
-    "body{background:#fff;color:#000;font-family:Courier New,Lucida Console,monospace;"
-    "max-width:980px;margin:24px auto;padding:0 12px;}"
-    ".card{border:1px solid #000;padding:14px;margin:12px 0;}"
-    "h1,h2{margin:0 0 10px 0;}"
-    "a{color:#000;}"
-    "button{font-family:inherit;padding:6px 10px;border:1px solid #000;background:#eee;cursor:pointer;}"
-    "small{opacity:.85;}"
-    ".row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}"
-    ".pill{display:inline-block;border:1px solid #000;padding:2px 8px;margin-left:6px;}";
-  return "<!doctype html><html><head><meta charset='utf-8'>"
-         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-         "<title>" + title + "</title>"
-         "<style>" + css + "</style>"
-         "</head><body>";
+// Sve je u flashu Wemosa, pa stranica radi i bez interneta.
+// Kad mijenjas WEB_CSS, promijeni i WEB_VER da ga preglednik ponovno ucita.
+#define WEB_VER "4"
+static const char WEB_CSS[] PROGMEM = R"web(:root{--night:#12172e;--deep:#0d1124;--field:#1c2447;--line:#354073;--text:#e9ecfb;--soft:#aab3dc;--star:#ffd166;--warn:#ff9d9d;color-scheme:dark}*{box-sizing:border-box}html{background:var(--night)}body{margin:0;background:var(--night);color:var(--text);font:17px/1.5 "Trebuchet MS","Lucida Grande","DejaVu Sans",sans-serif}.wrap{max-width:1040px;margin:0 auto;padding:0 20px}header{background:var(--deep);border-bottom:1px solid var(--line)}header .wrap{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:0 40px;padding-top:26px}header img{display:block;width:min(310px,78vw);height:auto;margin-bottom:22px}nav{display:flex;gap:26px}nav a{padding:6px 0 14px;color:var(--soft);text-decoration:none;border-bottom:4px solid transparent}nav a:hover{color:var(--text)}nav a[aria-current]{color:var(--text);border-color:var(--star)}main.wrap{padding-top:38px;padding-bottom:60px}.cols{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:56px}h1{font-size:30px;line-height:1.2;margin:0 0 6px}h2{font-size:19px;margin:0 0 10px}p{margin:0 0 16px;max-width:62ch}.soft{color:var(--soft)}code,.name{font-family:Menlo,Consolas,"DejaVu Sans Mono",monospace}code{color:var(--star);white-space:nowrap}a{color:var(--text);text-underline-offset:3px}button,.btn{display:inline-block;font:inherit;font-weight:bold;color:#1d1a08;background:var(--star);border:0;border-radius:3px;padding:9px 18px;cursor:pointer;text-decoration:none}button:hover,.btn:hover{background:#ffe09a}button.quiet{background:none;color:var(--text);font-weight:normal;border:1px solid var(--line)}button.quiet:hover{border-color:var(--soft)}button[disabled]{opacity:.55;cursor:default}:focus-visible{outline:3px solid var(--star);outline-offset:3px}input,select,textarea{font:inherit;color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:3px;padding:8px 10px;min-width:0}.drop{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin:22px 0 30px;padding:20px;background:var(--field);border:2px dashed var(--line);border-radius:3px}.drop.over{border-color:var(--star)}.drop input{background:none;border:0;padding:0;flex:1 1 240px;max-width:100%}.drop input::file-selector-button{font:inherit;color:var(--text);background:none;border:1px solid var(--soft);border-radius:3px;padding:7px 14px;margin-right:14px;cursor:pointer}ul.files{list-style:none;margin:0 0 34px;padding:0;border-top:1px solid var(--line)}.files li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 20px;padding:13px 0;border-bottom:1px solid var(--line)}.name{font-size:19px;flex:1 1 150px;overflow-wrap:anywhere}.name small{font:14px "Trebuchet MS","Lucida Grande","DejaVu Sans",sans-serif;color:var(--star);margin-left:12px;white-space:nowrap}.size{color:var(--soft);min-width:76px;text-align:right;font-variant-numeric:tabular-nums}.del{color:var(--warn)}.meter{height:33px;margin:0 0 8px;background:repeating-linear-gradient(90deg,transparent 0 6px,var(--night) 6px 8px),repeating-linear-gradient(0deg,transparent 0 9px,var(--night) 9px 11px),linear-gradient(90deg,var(--star) var(--u),#2b3564 var(--u))}aside section{padding-bottom:26px;margin-bottom:26px;border-bottom:1px solid var(--line)}aside section:last-child{border:0}.modes a,.opt{display:flex;justify-content:space-between;gap:14px;padding:8px 12px;margin:0 -12px;text-decoration:none;border-radius:3px}.modes a:hover,.opt:hover{background:var(--field)}.modes a[aria-current]{background:var(--field);box-shadow:inset 4px 0 var(--star)}.opt b{font-weight:normal;color:var(--soft)}.opt[aria-checked=true] b{color:var(--star);font-weight:bold}dl{margin:0}dt{color:var(--soft)}dd{margin:0 0 12px;overflow-wrap:anywhere}summary{cursor:pointer;padding:4px 0}details[open] summary{margin-bottom:10px}.note{padding:12px 16px;background:var(--field);border-left:4px solid var(--star);margin-bottom:24px;max-width:none}.bbs{display:grid;grid-template-columns:26px minmax(0,3fr) minmax(0,4fr) 92px 98px;gap:10px;align-items:center;margin-bottom:10px}.bbs button{padding:7px 12px}.bbs span{color:var(--soft);text-align:right}.bbs.head{color:var(--soft);margin-bottom:4px}.bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:22px 0 34px}.field{display:block;max-width:400px;margin-bottom:18px}.field input{display:block;width:100%;margin-top:5px}textarea{width:100%}@media(max-width:820px){.cols{grid-template-columns:minmax(0,1fr);gap:30px}}@media(max-width:600px){.bbs{grid-template-columns:22px minmax(0,1fr) 84px;padding-bottom:14px;border-bottom:1px solid var(--line)}.bbs.head{display:none}.bbs input:nth-child(3){grid-column:2/4;grid-row:2}.bbs button{grid-column:2/4;justify-self:start}.bbs input:nth-child(4){grid-column:3;grid-row:1}nav{gap:20px}})web";
+static const char WEB_LOGO[] PROGMEM = R"web(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 62 7"><pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse"><path fill="#e9ecfb" d="M0 0h.8v.8H0z"/></pattern><path fill="url(#p)" d="M1 0h5v1h-5zM0 1h2v1h-2zM0 2h2v1h-2zM0 3h2v1h-2zM3 3h3v1h-3zM0 4h2v1h-2zM4 4h2v1h-2zM0 5h2v1h-2zM4 5h2v1h-2zM1 6h5v1h-5zM9 0h2v1h-2zM8 1h4v1h-4zM7 2h2v1h-2zM11 2h2v1h-2zM7 3h2v1h-2zM11 3h2v1h-2zM7 4h6v1h-6zM7 5h2v1h-2zM11 5h2v1h-2zM7 6h2v1h-2zM11 6h2v1h-2zM14 0h2v1h-2zM14 1h2v1h-2zM14 2h2v1h-2zM14 3h2v1h-2zM14 4h2v1h-2zM14 5h2v1h-2zM14 6h6v1h-6zM23 0h2v1h-2zM22 1h4v1h-4zM21 2h2v1h-2zM25 2h2v1h-2zM21 3h2v1h-2zM25 3h2v1h-2zM21 4h6v1h-6zM21 5h2v1h-2zM25 5h2v1h-2zM21 6h2v1h-2zM25 6h2v1h-2zM28 0h2v1h-2zM32 0h2v1h-2zM28 1h2v1h-2zM32 1h2v1h-2zM28 2h2v1h-2zM31 2h2v1h-2zM28 3h4v1h-4zM28 4h2v1h-2zM31 4h2v1h-2zM28 5h2v1h-2zM32 5h2v1h-2zM28 6h2v1h-2zM32 6h2v1h-2zM36 0h5v1h-5zM35 1h2v1h-2zM35 2h2v1h-2zM36 3h4v1h-4zM39 4h2v1h-2zM39 5h2v1h-2zM35 6h5v1h-5zM42 0h6v1h-6zM44 1h2v1h-2zM44 2h2v1h-2zM44 3h2v1h-2zM44 4h2v1h-2zM44 5h2v1h-2zM42 6h6v1h-6zM52 0h3v1h-3zM53 1h2v1h-2zM53 2h2v1h-2zM53 3h2v1h-2zM53 4h2v1h-2zM49 5h2v1h-2zM53 5h2v1h-2zM50 6h4v1h-4zM58 0h2v1h-2zM57 1h4v1h-4zM56 2h2v1h-2zM60 2h2v1h-2zM56 3h2v1h-2zM60 3h2v1h-2zM56 4h6v1h-6zM56 5h2v1h-2zM60 5h2v1h-2zM56 6h2v1h-2zM60 6h2v1h-2z"/></svg>)web";
+static const char WEB_ICON[] PROGMEM = R"web(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path fill="#12172e" d="M0 0h8v8H0z"/><path fill="#ffd166" d="M1 1h2.6v1.6H1zM4.4 1H7v1.6H4.4zM1 3.2h2.6v1.6H1zM1 5.4h2.6V7H1zM4.4 5.4H7V7H4.4zM5.4 3.6H7v1.2H5.4z"/></svg>)web";
+
+static void sendAsset(const char* type, PGM_P data) {
+  server.sendHeader("Cache-Control", "max-age=604800");
+  server.send_P(200, type, data);
+}
+
+// Stranica se salje u dijelovima, da ne zauzme puno memorije.
+static int webCode = 200;               // status sljedece stranice
+void pageStart(const char* title, char nav) {
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(webCode, "text/html; charset=utf-8", "");
+  webCode = 200;
+  out(String(F("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+      "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+      "<meta name='theme-color' content='#0d1124'><title>")) + title +
+      F(" - Galaksija</title><link rel='icon' href='/icon.svg'>"
+      "<link rel='stylesheet' href='/style.css?v=" WEB_VER "'></head><body>"
+      "<header><div class='wrap'><a href='/'><img src='/logo.svg' alt='Galaksija' width='310' height='35'></a><nav>"));
+  static const char* const href[3] = { "/", "/bbs", "/wifi" };
+  static const char* const name[3] = { "Programs", "BBS directory", "WiFi" };
+  static const char id[4] = "pbw";
+  for (uint8_t i = 0; i < 3; i++)
+    out(String("<a href='") + href[i] + (nav == id[i] ? "' aria-current='page'>" : "'>") + name[i] + "</a>");
+  out(F("</nav></div></header><main class='wrap'>"));
+}
+void pageEnd() {
+  out(F("</main></body></html>"));
+  server.sendContent("");              // kraj odgovora
+}
+void messagePage(int code, const char* title, const String& text, char nav) {
+  webCode = code;
+  pageStart(title, nav);
+  out(String("<h1>") + title + "</h1><p>" + text + "</p>");
+  pageEnd();
 }
 
 String deviceBaseURL() {
@@ -1515,70 +1543,81 @@ String modeName() {
   return "?";
 }
 
+static String modeLink(const char* m, uint8_t id, const char* label) {
+  return String("<a href='/set?m=") + m + (mode == id ? "' aria-current='true'>" : "'>") + label + "</a>";
+}
+static String optLink(const char* key, bool on, const char* label) {
+  return String("<a class='opt' role='switch' aria-checked='") + (on ? "true" : "false") +
+         "' href='/opt?" + key + "=" + (on ? "0" : "1") + "'>" + label + "<b>" + (on ? "On" : "Off") + "</b></a>";
+}
+
 void handleRoot() {
-  String s = htmlHeader("Galaksija Loader");
-  s += "<h1>GALAKSIJA LOADER</h1>";
-
-  s += "<div class='card'>";
-  s += "<div class='row'><b>Mode:</b> <span class='pill'>" + modeName() + "</span>";
-  s += "<span class='pill'>G40 proto: ";
-  s += useShortProto ? "SHORT" : "CLASSIC";
-  s += "</span></div>";
-
-  s += "<p><small>"
-       "TCP port: <b>2323</b>. Framed control (G40): send a frame with body "
-       "<b>__SERIAL__</b> (RAW), <b>__SERIAL_B__</b> (G40), <b>__BBS__</b>, <b>__SOUND__</b>, <b>__PROTO__</b>, or <b>__LIST__</b>/<b>__LIST__XXX__</b>."
-       " In G40 modes, send a frame whose only non-padding byte is <b>0xD7</b> to switch to SHORT protocol."
-       "</small></p>";
-
-  s += "<div class='row'>"
-       "<a href='/set?m=PROTO'><button>Mode: PROTO</button></a>"
-       "<a href='/set?m=RAW'><button>Mode: TCP RAW</button></a>"
-       "<a href='/set?m=G40'><button>Mode: TCP G40</button></a>"
-       "<a href='/set?m=BBS'><button>Mode: BBS G40</button></a>"
-       "<a href='/set?m=SOUND'><button>Mode: SOUND</button></a>"
-       "</div>";
-
-  s += "<div class='row' style='margin-top:10px'>"
-       "<a href='/opt?log=" + String(optLogSerial ? "0" : "1") + "'><button>Log "
-       + String(optLogSerial ? "ON" : "OFF") + "</button></a>"
-       "<a href='/opt?linemode=" + String(optTcpLineMode ? "0" : "1") + "'><button>TCP line-mode "
-       + String(optTcpLineMode ? "ON" : "OFF") + "</button></a>"
-       "<a href='/opt?upper=" + String(optUppercaseFromBBS ? "0" : "1") + "'><button>BBS uppercase "
-       + String(optUppercaseFromBBS ? "ON" : "OFF") + "</button></a>"
-       "<a href='/opt?rawecho=" + String(optRawEcho ? "0" : "1") + "'><button>RAW echo "
-       + String(optRawEcho ? "ON" : "OFF") + "</button></a>"
-       "</div>";
-
   FsInfoLite fi = getFsInfoLite();
-  s += "<p><b>Base URL:</b> " + deviceBaseURL() + "</p>";
-  s += "<p><b>LittleFS:</b> total " + fmtBytes(fi.totalBytes) +
-       " | used " + fmtBytes(fi.usedBytes) +
-       " | free " + fmtBytes(fi.freeBytes) + "</p>";
+  pageStart("Programs", 'p');
+  if (fsBusy) out(F("<p class='note'>Receiving a program from the Galaksija. Uploads work again when it finishes.</p>"));
 
-  if (lastUploadedGtpUpper.length() > 0) {
-    s += "<p><b>Last uploaded GTP:</b> " + lastUploadedGtpUpper + ".gtp</p>";
-  }
+  out(F("<div class='cols'><div><h1>Programs</h1>"
+        "<p class='soft'>To load one, type <code>OLD#</code> and its name on the Galaksija, then <code>RUN</code>.</p>"
+        "<form class='drop' method='POST' action='/upload' enctype='multipart/form-data'>"
+        "<input type='file' name='file' accept='.gtp,.GTP' multiple required aria-label='GTP files to upload'>"
+        "<button>Upload</button></form><ul class='files'>"));
 
-  s += "<p><a href='/upload'>Upload</a> | "
-       "<a href='/bbs'>BBS imenik</a> | <a href='/wifi'>WiFi</a> | "
-       "<a href='/format' onclick='return confirm(\"FORMAT LittleFS?\")'>Format FS</a></p>";
-  s += "</div>";
-
-  s += "<div class='card'><h2>Files</h2><ul>";
+  bool any = false;
   Dir d = LittleFS.openDir("/");
   while (d.next()) {
     String fn = d.fileName();
     if (fn.endsWith(".cfg")) continue;   // postavke, i lozinka za WiFi
-    s += "<li>" + fn + " (" + String(d.fileSize()) + " bytes) "
-         "<a href='/download?f=" + fn + "'>download</a> "
-         "<a href='/delete?f=" + fn + "' onclick='return confirm(\"Delete " + fn + "?\")'>delete</a></li>";
+    any = true;
+    String safe = termEsc(fn), shown = safe;
+    if (shown.endsWith(".gtp")) shown = shown.substring(0, shown.length() - 4);
+    String li = "<li><span class='name'>" + shown;
+    if (lastUploadedGtpUpper.length() && fn == lastUploadedGtpUpper + ".gtp") li += F("<small>loads with just OLD#</small>");
+    li += "</span><span class='size'>" + fmtBytes(d.fileSize()) + "</span>"
+          "<a href='/download?f=" + safe + "'>Download</a>"
+          "<a class='del' data-ask='Delete " + shown + "?' href='/delete?f=" + safe + "'>Delete</a></li>";
+    out(li);
   }
-  s += "</ul>";
-  s += "<p><small>PROTO mode: <b>OLD # NAME</b> loads /NAME.gtp, "
-       "<b>SAVE # NAME</b> stores /NAME.gtp. Bare <b>OLD #</b> reloads last uploaded GTP.</small></p>";
-  s += "</div></body></html>";
-  server.send(200, "text/html", s);
+  if (!any) out(F("<li class='soft'>No programs yet. Choose a .gtp file above and upload it.</li>"));
+
+  uint32_t pct = fi.totalBytes ? (uint32_t)((uint64_t)fi.usedBytes * 100 / fi.totalBytes) : 0;
+  if (pct < 1 && fi.usedBytes) pct = 1;
+  out("</ul><h2>Storage</h2><div class='meter' style='--u:" + String(pct) + "%'></div><p class='soft'>" +
+      fmtBytes(fi.freeBytes) + " free of " + fmtBytes(fi.totalBytes) + "</p></div><aside>");
+
+  out(F("<section><h2>Mode</h2>"));
+  if (mode == MODE_TERM) out(F("<p>BBS Terminal 2 is running. Choosing a mode below disconnects it.</p>"));
+  out(F("<div class='modes'>"));
+  out(modeLink("PROTO", MODE_PROTO, "Load and save programs"));
+  out(modeLink("RAW", MODE_TCP_RAW, "TCP raw"));
+  out(modeLink("G40", MODE_TCP_G40, "TCP G40"));
+  out(modeLink("BBS", MODE_BBS_G40, "Old BBS client"));
+  out(modeLink("SOUND", MODE_SOUND, "Sound"));
+  out(F("</div></section><section><h2>Options</h2>"));
+  out(optLink("upper", optUppercaseFromBBS, "Uppercase BBS text"));
+  out(optLink("linemode", optTcpLineMode, "TCP line mode"));
+  out(optLink("rawecho", optRawEcho, "Echo in TCP raw"));
+  out(optLink("log", optLogSerial, "Serial log"));
+
+  out("</section><section><h2>Connection</h2><dl><dt>Web address</dt><dd>" + deviceBaseURL() +
+      "</dd><dt>TCP port</dt><dd>2323</dd><dt>Protocol</dt><dd>" + modeName() +
+      (useShortProto ? ", short frames" : ", classic frames") + "</dd></dl></section>");
+
+  out(F("<section><details><summary>Commands from the Galaksija</summary>"
+        "<p><code>OLD#NAME</code> loads a program. <code>SAVE#NAME</code> stores one. "
+        "<code>OLD#</code> alone loads the last upload.</p>"
+        "<p class='soft'>Control frames: <code>__SERIAL__</code> for TCP raw, <code>__SERIAL_B__</code> for TCP G40, "
+        "<code>__BBS__</code>, <code>__TERM2__</code>, <code>__SOUND__</code>, <code>__PROTO__</code>, <code>__LIST__</code>, "
+        "<code>__LIST__XXX__</code>. In G40 modes, a frame holding only <code>D7</code> (hex) switches to short frames.</p></details>"
+        "<details><summary>Erase everything</summary><p>Deletes all programs, the BBS directory and the saved WiFi network.</p>"
+        "<p><a class='del' data-ask='Erase all programs and settings? This cannot be undone.' href='/format'>Erase storage</a></p>"
+        "</details></section></aside></div>"
+        "<script>document.querySelectorAll('[data-ask]').forEach(function(a){a.onclick=function(){return confirm(a.dataset.ask)}});"
+        "(function(){var f=document.querySelector('.drop'),i=f.elements.file,b=f.querySelector('button');"
+        "f.onsubmit=function(){b.textContent='Uploading...';b.disabled=true};"
+        "f.ondragover=function(e){e.preventDefault();f.classList.add('over')};f.ondragleave=function(){f.classList.remove('over')};"
+        "f.ondrop=function(e){e.preventDefault();f.classList.remove('over');if(e.dataTransfer.files.length)i.files=e.dataTransfer.files}})()"
+        "</script>"));
+  pageEnd();
 }
 
 void handleSetMode() {
@@ -1622,19 +1661,9 @@ void handleOpt() {
   server.send(303);
 }
 
-void handleUploadPage() {
-  String s = htmlHeader("Upload");
-  s += "<div class='card'><h2>Upload .gtp (multi)</h2>";
-  if (fsBusy) s += "<p><b>Busy:</b> receiving from Galaksija. Try again.</p>";
-
-  FsInfoLite fi = getFsInfoLite();
-  s += "<p><b>Free space:</b> " + fmtBytes(fi.freeBytes) + "</p>";
-
-  s += "<form method='POST' action='/upload' enctype='multipart/form-data'>"
-       "<input type='file' name='file' accept='.gtp,.GTP' multiple> "
-       "<input type='submit' value='Upload'></form>"
-       "<p><a href='/'>Back</a></p></div></body></html>";
-  server.send(200, "text/html", s);
+void handleUploadPage() {               // slanje je sada na pocetnoj stranici
+  server.sendHeader("Location", "/");
+  server.send(303);
 }
 
 void handleUpload() {
@@ -1774,6 +1803,9 @@ void setup() {
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
 
   server.on("/", HTTP_GET, handleRoot);
+  server.on("/style.css", HTTP_GET, []() { sendAsset("text/css", WEB_CSS); });
+  server.on("/logo.svg",  HTTP_GET, []() { sendAsset("image/svg+xml", WEB_LOGO); });
+  server.on("/icon.svg",  HTTP_GET, []() { sendAsset("image/svg+xml", WEB_ICON); });
   server.on("/set", HTTP_GET, handleSetMode);
   server.on("/opt", HTTP_GET, handleOpt);
 

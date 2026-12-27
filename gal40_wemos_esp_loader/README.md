@@ -120,6 +120,20 @@ http://192.168.4.1
 
 You should now see the **ESP Web Loader page**.
 
+![Programs page: upload, program list, storage and settings](img/web-programs.png)
+
+| BBS directory | On a phone |
+|---|---|
+| ![BBS directory page](img/web-directory.png) | ![Programs page on a phone](img/web-phone.png) |
+
+- **Programs:** upload `.gtp` files (or drag them onto the page), download and delete them, and see the free storage
+- **BBS directory:** name, address and port for each BBS in BBS Terminal 2
+- **WiFi:** change the network without reflashing
+- Modes, options and connection details are on the side of the Programs page
+
+The pages are stored in the ESP, so they work without internet. The screenshots were made with the
+firmware running on a computer.
+
 ---
 
 ### 4️⃣ Upload your GTP files
@@ -176,7 +190,7 @@ Made in a simulator with the Galaksija character set. The chat messages are exam
 
 **Connection**
 - BBS directory with up to 9 entries on screen, plus manual address entry
-- Edit the directory in a browser at `http://<ESP address>/bbs`, one BBS per line: `NAME|address|port`
+- Edit the directory in a browser at `http://<ESP address>/bbs`
 - Change the WiFi network at `http://<ESP address>/wifi`, without reflashing
 - Reliable link: the Galaksija asks and the ESP answers, damaged frames are repeated, and text waits until there is room for it
 - ENTER can send CR LF, CR or LF (set on the `/bbs` page)
@@ -235,7 +249,7 @@ At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest wi
 
 #### Full-screen mode (Sinclair BBS)
 
-Directory entry: `SINCLAIR BBS|bbs.outsoftware.it|21422`
+Directory entry: name `SINCLAIR BBS`, address `bbs.outsoftware.it`, port `21422`
 
 The BBS draws the whole screen, so there is no status bar or pause, and every key is sent
 at once. `←` or `DEL` deletes a character, `BRK` still opens the menu and `↑` still scrolls back. Inverse text is shown as normal text,

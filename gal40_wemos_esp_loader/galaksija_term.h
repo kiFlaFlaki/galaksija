@@ -516,11 +516,11 @@ void termTick() {
     if (bbsClient.connect(h.c_str(), tPort)) {
       bbsClient.setNoDelay(true);
       bbsClient.setTimeout(1000);
-      tWhy += " spojeno";
+      tWhy += " connected";
       termResetStream();
       tState = TS_ONLINE;
     } else {
-      tWhy += " odbijeno ili nedostupno";
+      tWhy += " refused or not reachable";
       bbsClient.stop();
       tState = TS_FAILED;
     }
@@ -565,64 +565,78 @@ static String termEsc(const String& s) {
     char c = s[i];
     if (c == '<') o += "&lt;"; else if (c == '>') o += "&gt;";
     else if (c == '&') o += "&amp;"; else if (c == '"') o += "&quot;";
+    else if (c == '\'') o += "&#39;";
     else o += c;
   }
   return o;
 }
 
 void handleBbsPage() {
-  String s = htmlHeader("BBS imenik");
-  s += "<div class='card'><h2>BBS imenik</h2>"
-       "<p>Jedan BBS po retku: <b>IME|adresa|port</b>. Galaksija prikazuje prvih 9.</p>"
-       "<form method='POST' action='/bbs'>"
-       "<textarea name='dir' rows='12' style='width:100%;font-family:inherit'>";
-  s += termEsc(termLoadFile(TERM_DIR_FILE, TERM_DIR_DEFAULT));
-  s += "</textarea><p>ENTER na Galaksiji &scaron;alje: <select name='enter'>";
+  pageStart("BBS directory", 'b');
+  if (server.hasArg("saved")) out(F("<p class='note'>Directory saved. On the Galaksija, press O to refresh the list.</p>"));
+  out(F("<h1>BBS directory</h1><p class='soft'>BBS Terminal 2 shows the first 9 entries. Press the number on the Galaksija to connect.</p>"
+        "<form method='POST' action='/bbs' id='f'><noscript><p>One BBS per line: NAME|address|port</p></noscript>"
+        "<div id='rows'></div><textarea name='dir' rows='12' aria-label='BBS list'>"));
+  out(termEsc(termLoadFile(TERM_DIR_FILE, TERM_DIR_DEFAULT)));
+  out(F("</textarea><div class='bar'><button type='button' class='quiet' id='add' hidden>Add a BBS</button></div>"
+        "<p><label>ENTER on the Galaksija sends <select name='enter'>"));
   static const char* const names[3] = { "CR LF", "CR", "LF" };
-  for (uint8_t i = 0; i < 3; i++) {
-    s += "<option value='" + String(i) + "'";
-    if (termEnter == i) s += " selected";
-    s += ">" + String(names[i]) + "</option>";
-  }
-  s += "</select></p><button>Spremi</button></form>"
-       "<p>Zadnje spajanje: ";
-  s += tWhy.length() ? termEsc(tWhy) : String("-");
-  s += "</p><p><a href='/'>Natrag</a></p></div></body></html>";
-  server.send(200, "text/html", s);
+  for (uint8_t i = 0; i < 3; i++)
+    out("<option value='" + String((int)i) + (termEnter == i ? "' selected>" : "'>") + names[i] + "</option>");
+  out(F("</select></label><br><span class='soft'>If a BBS skips pages, try CR.</span></p>"
+        "<div class='bar'><button>Save directory</button></div></form><h2>Last connection</h2><p>"));
+  out(tWhy.length() ? termEsc(tWhy) : String("None since the Wemos started."));
+  out(F("</p><script>(function(){var t=document.querySelector('textarea'),R=document.getElementById('rows'),A=document.getElementById('add');"
+        "function el(p,v,n,m){var i=document.createElement('input');i.value=v||'';i.placeholder=p;i.setAttribute('aria-label',n);i.maxLength=m;return i}"
+        "function num(){[].forEach.call(R.querySelectorAll('.bbs:not(.head)'),function(r,i){r.firstChild.textContent=i<9?i+1:''})}"
+        "function row(a){var d=document.createElement('div'),s=document.createElement('span'),b=document.createElement('button');d.className='bbs';"
+        "b.type='button';b.className='quiet';b.textContent='Remove';b.onclick=function(){d.remove();num()};"
+        "var p=el('23',a[2],'Port',5);p.inputMode='numeric';p.pattern='[0-9]*';"
+        "d.append(s,el('Name',a[0],'Name',28),el('bbs.example.com',a[1],'Address',80),p,b);R.append(d);num();return d}"
+        "R.innerHTML=\"<div class='bbs head'><i></i><div>Name</div><div>Address</div><div>Port</div></div>\";"
+        "t.value.split('\\n').forEach(function(l){var a=l.split('|');if(a.length>1)row(a)});t.hidden=true;A.hidden=false;"
+        "A.onclick=function(){row([]).children[1].focus()};"
+        "document.getElementById('f').onsubmit=function(){var o=[];[].forEach.call(R.querySelectorAll('.bbs:not(.head)'),function(r){"
+        "var v=[].map.call(r.querySelectorAll('input'),function(i){return i.value.replace(/\\|/g,'').trim()});"
+        "if(v[1])o.push((v[0]||v[1])+'|'+v[1]+'|'+(v[2]||23))});t.value=o.join('\\n')+'\\n'}})()</script>"));
+  pageEnd();
 }
 void handleBbsSave() {
   bool ok = true;
   if (server.hasArg("dir")) {
     String d = server.arg("dir");
     d.replace("\r", "");
-    if (d.length() > 2000) { server.send(413, "text/plain", "Popis je predug"); return; }
+    if (d.length() > 2000) { messagePage(413, "The directory is too long", "Remove some entries and save again. <a href='/bbs'>Back to the directory</a>", 'b'); return; }
     ok = termSaveFile(TERM_DIR_FILE, d);
   }
   if (server.hasArg("enter")) {
     long e = server.arg("enter").toInt();
     if (e >= 0 && e <= 2) { termEnter = (uint8_t)e; ok = termSaveFile(TERM_OPT_FILE, String(e)) && ok; }
   }
-  if (!ok) { server.send(500, "text/plain", "Zapis nije uspio"); return; }
-  server.sendHeader("Location", "/bbs");
+  if (!ok) { messagePage(500, "The directory was not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
+  server.sendHeader("Location", "/bbs?saved=1");
   server.send(303);
 }
 
 void handleWifiPage() {
-  String s = htmlHeader("WiFi");
-  s += "<div class='card'><h2>WiFi</h2>"
-       "<p>Samo mre&#382;e na 2,4 GHz. Nakon spremanja Wemos se ponovno pokre&#263;e.</p>"
-       "<form method='POST' action='/wifi'>"
-       "<p>Mre&#382;a: <input name='ssid' maxlength='32'></p>"
-       "<p>Lozinka: <input name='pass' type='password' maxlength='64'></p>"
-       "<button>Spremi</button></form>"
-       "<p><a href='/'>Natrag</a></p></div></body></html>";
-  server.send(200, "text/html", s);
+  pageStart("WiFi", 'w');
+  out(F("<h1>WiFi</h1><p class='soft'>"));
+  if (WiFi.status() == WL_CONNECTED) out("Connected to " + termEsc(WiFi.SSID()) + ".");
+  else out(F("Not connected. The Wemos is running its own network."));
+  out(F("</p><form method='POST' action='/wifi'>"
+        "<label class='field'>Network name<input name='ssid' maxlength='32' required autocapitalize='none' autocorrect='off'></label>"
+        "<label class='field'>Password<input name='pass' type='password' maxlength='64' autocomplete='off'></label>"
+        "<p class='soft'>Only 2.4 GHz networks work. The Wemos restarts after saving. If it can't connect within 15 seconds, "
+        "it opens its own network, GALAKSIJA-LOADER, at 192.168.4.1.</p>"
+        "<button>Save and restart</button></form>"));
+  pageEnd();
 }
 void handleWifiSave() {
   String ssid = server.arg("ssid"), pass = server.arg("pass");
-  if (ssid.length() == 0) { server.send(400, "text/plain", "Upisi ime mreze"); return; }
-  if (!termSaveFile(TERM_WIFI_FILE, ssid + "\n" + pass)) { server.send(500, "text/plain", "Zapis nije uspio"); return; }
-  server.send(200, "text/plain", "Spremljeno. Wemos se ponovno pokrece.");
+  if (ssid.length() == 0) { messagePage(400, "Enter the network name", "<a href='/wifi'>Back to WiFi</a>", 'w'); return; }
+  if (!termSaveFile(TERM_WIFI_FILE, ssid + "\n" + pass)) { messagePage(500, "The network was not saved", "The storage may be full. Delete a program and try again.", 'w'); return; }
+  messagePage(200, "Network saved", "The Wemos is restarting and will connect to " + termEsc(ssid) +
+              ". Its address may change. The directory screen on the Galaksija shows the new one.", 'w');
   delay(500);
   ESP.restart();
 }
