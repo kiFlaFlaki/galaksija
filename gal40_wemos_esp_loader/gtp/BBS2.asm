@@ -546,7 +546,11 @@ TAKE:   LD      A,(RXPAY+1)
         JR      Z,TK0
         LD      (HL),A
         LD      (LOWER),A       ; tada se i pise malim slovima
-TK0:
+TK0:    LD      A,B             ; bit 2: ovaj BBS pocinje s tipkama odmah
+        RRCA
+        RRCA
+        AND     1
+        LD      (KEYDEF),A
         LD      A,(RXPAY)
         CP      2
         CALL    Z,NEWSTATE      ; "spojeno" prije teksta
@@ -589,8 +593,11 @@ NEWSTATE:
         CALL    STATUS
         LD      A,(CSTATE)
         CP      2
-        JP      Z,DRAWIN
-        CP      1
+        JR      NZ,NS0
+        LD      A,(KEYDEF)      ; nova veza: postavka tog BBS-a
+        LD      (KEYMODE),A
+        JP      DRAWIN
+NS0:    CP      1
         RET     Z
         LD      DE,M_LOST       ; 0 = veza prekinuta
         OR      A
@@ -2505,6 +2512,7 @@ LOWER:  DB      0               ; 1 = salji mala slova
 CASE:   DB      0               ; 1 = ekran ima mala slova (javlja Wemos)
 ECHO:   DB      0               ; 1 = sam ispisi poslano
 KEYMODE:DB      0               ; 1 = svaka tipka odmah
+KEYDEF: DB      0               ; pocetna vrijednost za ovaj BBS
 SEQ:    DB      0
 QUICK:  DB      0
 ERRSH:  DB      0

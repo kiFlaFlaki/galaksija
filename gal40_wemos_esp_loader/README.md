@@ -146,13 +146,13 @@ You should now see the **ESP Web Loader page**.
 |---|---|
 | ![BBS directory page](img/web-directory.png) | ![Programs page on a phone](img/web-phone.png) |
 
-**Quick texts for a BBS**
+**Settings and quick texts for a BBS**
 
-![Quick texts page](img/web-quick.png)
+![Settings and quick texts page](img/web-quick.png)
 
 - **Programs:** upload `.gtp` files (or drag them onto the page), download and delete them, and see the free storage
 - **BBS directory:** name, address and port for each BBS in BBS Terminal 2
-- **Quick texts:** up to 9 texts per BBS, opened from the BBS directory page
+- **Settings and quick texts:** ENTER, single keys and up to 9 texts for each BBS, opened from the BBS directory page
 - **Connection data:** the first 1024 bytes of the last BBS connection, for finding problems
 - **WiFi:** change the network without reflashing
 - Modes, options and connection details are on the side of the Programs page
@@ -219,7 +219,8 @@ BBS. The chat messages and quick texts are examples.
 - Reliable link: the Galaksija asks and the ESP answers, damaged frames are repeated, and text waits until there is room for it
 - Reconnect with one key after a dropped or failed connection; the scrollback is kept
 - Idle connections are checked about once a minute, which prevents some drops and detects dead links
-- ENTER can send CR LF, CR or LF (set on the `/bbs` page)
+- ENTER can send CR LF, CR or LF, for all BBSes or for each one separately
+- Remembers for each BBS whether keys are sent at once or after `ENTER`
 - Handles the different line endings that BBSes use, without extra blank lines
 
 **Screen**
@@ -278,15 +279,25 @@ At the `--JOŠ--` pause, any key shows the next page and `BRK` shows the rest wi
 | `I` | Exit to BASIC |
 | `S` | Letters sent as uppercase (`V`) or lowercase (`M`; `SHIFT` gives uppercase). Needed for case-sensitive passwords |
 | `E` | Local echo. Turn it on if you can't see what you send |
-| `T` | Send each key at once, without `ENTER` |
+| `T` | Send each key at once, without `ENTER` (until you disconnect) |
+
+#### Settings for each BBS
+
+Open `http://<ESP address>/bbs` and choose a BBS under **Settings and quick texts**.
+
+- **ENTER sends:** CR LF, CR, LF, or the same as on the directory page.
+- **Send keys:** "After ENTER", or "At once, one by one" for a BBS that starts with single-key questions.
+
+Every connection to that BBS starts with these settings. `T` in the menu changes the keys only until you
+disconnect. An address you type by hand uses the setting from the directory page and sends text after `ENTER`.
 
 #### Quick texts
 
-Open `http://<ESP address>/bbs`, choose a BBS under **Quick texts** and save up to 9 texts of up to
+Open `http://<ESP address>/bbs`, choose a BBS under **Settings and quick texts** and save up to 9 texts of up to
 60 characters. While connected, `BRK` and a number sends the text with ENTER, exactly as saved.
 Anything you've already typed is sent in front of it.
 
-Quick texts belong to the BBS address and port, so enter them again if you change either one.
+Settings and quick texts belong to the BBS address and port, so enter them again if you change either one.
 Don't save passwords there: anyone on your network can open the page.
 
 #### Reconnect
@@ -331,9 +342,10 @@ by Vitomir Spasojević ([MIT license](font/LICENSE-font.txt)). `č ć ž š đ �
 Some BBSes, such as Particles, take a single key as the answer. An `ENTER` after it then answers the next
 question too.
 
-1. On the `/bbs` page, set **ENTER on the Galaksija sends** to `CR`.
-2. Before the questions, press `BRK`, `T`, `N`. Each key is now sent at once, so answer with one key and no `ENTER`.
-3. Press `BRK`, `T`, `N` again before you type your name.
+1. In the [settings for that BBS](#settings-for-each-bbs), set **ENTER sends** to "CR" and **Send keys** to
+   "At once, one by one".
+2. Connect and answer each question with one key and no `ENTER`.
+3. Press `BRK`, `T`, `N` before you type your name.
 
 On Particles, answer `N`, `N`, `N`, `4` to get plain text in 40 columns.
 

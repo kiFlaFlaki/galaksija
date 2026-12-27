@@ -378,6 +378,9 @@ static bool termDirEntry(uint8_t idx, String& name, String& host, uint16_t& port
 static const uint8_t TERM_QUICK_MAX = 180;    // bajtova po tekstu (60 znakova)
 static String tQuick;                         // tekstovi BBS-a na koji smo spojeni
 static String tQuickFile;
+static uint8_t tEnter = 3;                    // ENTER za ovaj BBS: 0-2 kao termEnter, 3 = opca postavka
+static bool    tKeys = false;                 // ovaj BBS pocinje sa slanjem svake tipke odmah
+static uint8_t enterNow() { return tEnter <= 2 ? tEnter : termEnter; }
 
 static String termQuickPath(const String& host, uint16_t port) {
   String k = host + ":" + String((int)port);
@@ -419,6 +422,16 @@ static uint8_t termScreen(const String& s, uint8_t* out, uint8_t maxLen) {
     if (c) out[n++] = c;
   }
   return n;
+}
+
+// deseti red iste datoteke su postavke BBS-a: ENTER (0-2 ili -) i tipke (0-1)
+static uint8_t termOptEnter(const String& all) {
+  String o = termQuickText(all, 9);
+  return (o.length() && o[0] >= '0' && o[0] <= '2') ? (uint8_t)(o[0] - '0') : 3;
+}
+static bool termOptKeys(const String& all) {
+  String o = termQuickText(all, 9);
+  return o.length() > 1 && o[1] == '1';
 }
 
 // tekst za ekran Galaksije (velika slova, bez UTF-8 repova)
@@ -474,8 +487,8 @@ static void termSendText(const uint8_t* p, uint8_t len) {
     }
     switch (c) {
       case 13:
-        if (termEnter != 2) out[n++] = 13;
-        if (termEnter != 1) out[n++] = 10;
+        if (enterNow() != 2) out[n++] = 13;
+        if (enterNow() != 1) out[n++] = 10;
         break;
       case 0x5B: out[n++] = 0xC4; out[n++] = 0x8C; break;
       case 0x5C: out[n++] = 0xC4; out[n++] = 0x86; break;
@@ -516,8 +529,8 @@ static void termSendQuick(uint8_t idx) {
     }
     t = a;
   }
-  if (tFull || termEnter != 2) t += '\r';
-  if (!tFull && termEnter != 1) t += '\n';
+  if (tFull || enterNow() != 2) t += '\r';
+  if (!tFull && enterNow() != 1) t += '\n';
   termWrite((const uint8_t*)t.c_str(), (uint16_t)t.length());
 }
 
@@ -547,7 +560,7 @@ static void termReplyData(uint8_t type, uint8_t seq) {
   // prekid javljamo tek kad je sav tekst isporucen
   bool draining = more && tState == TS_OFF;
   pay[0] = draining ? (uint8_t)TS_ONLINE : tState;
-  pay[1] = (more ? 1 : 0) | (termLower ? 2 : 0);
+  pay[1] = (more ? 1 : 0) | (termLower ? 2 : 0) | (tKeys ? 4 : 0);
   tReported = pay[0];
   termReply(type, seq, pay, n);
 }
@@ -697,6 +710,8 @@ void termTick() {
     tWhy = h + ":" + String((int)tPort);
     tQuickFile = termQuickPath(h, tPort);
     tQuick = termLoadFile(tQuickFile.c_str(), "");
+    tEnter = termOptEnter(tQuick);
+    tKeys = termOptKeys(tQuick);
     bbsClient.setTimeout(8000);
     if (bbsClient.connect(h.c_str(), tPort)) {
       bbsClient.setNoDelay(true);
@@ -775,14 +790,15 @@ void handleBbsPage() {
       ">Uppercase only</option><option value='1'" + (termLower ? " selected" : "") + ">Upper and lower case</option></select></label>");
   out(F("<br><span class='soft'>Lower case needs a Galaksija 2024 with the BBS2 character EPROM. With the standard EPROM, small letters show as wrong characters.</span></p>"
         "<div class='bar'><button>Save directory</button></div></form>"
-        "<h2>Quick texts</h2><p class='soft'>Save up to 9 texts for each BBS and send them from the Galaksija with BRK and a number.</p><ul class='files'>"));
+        "<h2>Settings and quick texts</h2><p class='soft'>Choose a BBS to set how its keys work and to save up to 9 texts that you send with BRK and a number.</p><ul class='files'>"));
   { String name, host; uint16_t port;
     for (uint8_t i = 0; i < 40 && termDirEntry(i, name, host, port); i++) {
       uint8_t n = 0;
       String q = termLoadFile(termQuickPath(host, port).c_str(), "");
       for (uint8_t k = 0; k < 9; k++) if (termQuickText(q, k).length()) n++;
       out("<li><a class='name' href='/quick?n=" + String((int)i) + "'>" + termEsc(name) + "</a><span class='size'>" +
-          (n ? String((int)n) + (n == 1 ? " text" : " texts") : String("None yet")) + "</span></li>");
+          (termOptKeys(q) ? "Single keys, " : "") + (termOptEnter(q) == 1 ? "CR, " : termOptEnter(q) == 2 ? "LF, " : termOptEnter(q) == 0 ? "CR LF, " : "") +
+          (n ? String((int)n) + (n == 1 ? " text" : " texts") : String("no texts")) + "</span></li>");
     }
   }
   out(F("</ul><h2>Last connection</h2><p>"));
@@ -858,12 +874,23 @@ void handleQuickPage() {
     messagePage(404, "That BBS is not in the directory", "<a href='/bbs'>Back to the directory</a>", 'b'); return;
   }
   String q = termLoadFile(termQuickPath(host, port).c_str(), "");
-  pageStart("Quick texts", 'b');
-  if (server.hasArg("saved")) out(F("<p class='note'>Quick texts saved. You can use them right away.</p>"));
-  out("<h1>Quick texts for " + termEsc(name) + "</h1>");
-  out(F("<p class='soft'>While connected, press BRK and a number to send that text with ENTER. BRK and B shows the list. "
+  pageStart("BBS settings", 'b');
+  if (server.hasArg("saved")) out(F("<p class='note'>Saved. ENTER and quick texts work right away. The keys setting starts with the next connection.</p>"));
+  out("<h1>" + termEsc(name) + "</h1><form method='POST' action='/quick'>");
+  { uint8_t e = termOptEnter(q);
+    static const char* const names[4] = {"CR LF", "CR", "LF", "Same as on the directory page"};
+    static const uint8_t order[4] = {3, 0, 1, 2};
+    out(F("<p><label>ENTER sends <select name='enter'>"));
+    for (uint8_t k = 0; k < 4; k++)
+      out("<option value='" + String((int)order[k]) + (e == order[k] ? "' selected>" : "'>") + names[order[k]] + "</option>");
+    out(String("</select></label></p><p><label>Send keys <select name='keys'><option value='0'") + (termOptKeys(q) ? "" : " selected") +
+        ">After ENTER</option><option value='1'" + (termOptKeys(q) ? " selected" : "") + ">At once, one by one</option></select></label>"
+        "<br><span class='soft'>Choose \"At once\" if the BBS starts with single-key questions, such as 40 or 80 columns. "
+        "BRK and T on the Galaksija changes it until you disconnect.</span></p>");
+  }
+  out(F("<h2>Quick texts</h2><p class='soft'>While connected, press BRK and a number to send that text with ENTER. BRK and B shows the list. "
         "Anything you have already typed is sent in front of it.</p>"
-        "<p>Don't save passwords here. Anyone on your network can open this page.</p><form method='POST' action='/quick'>"));
+        "<p>Don't save passwords here. Anyone on your network can open this page.</p>"));
   out("<input type='hidden' name='n' value='" + String((int)i) + "'><input type='hidden' name='to' value='" +
       termEsc(host) + ":" + String((int)port) + "'>");
   for (uint8_t k = 0; k < 9; k++) {
@@ -871,14 +898,14 @@ void handleQuickPage() {
     out("<label class='field'>Text " + d + "<input name='t" + d + "' maxlength='60' autocapitalize='none' autocomplete='off' value='" +
         termEsc(termQuickText(q, k)) + "'></label>");
   }
-  out(F("<div class='bar'><button>Save quick texts</button><a href='/bbs'>Back to the directory</a></div></form>"));
+  out(F("<div class='bar'><button>Save</button><a href='/bbs'>Back to the directory</a></div></form>"));
   pageEnd();
 }
 void handleQuickSave() {
   String name, host; uint16_t port;
   long i = server.arg("n").toInt();
   if (i < 0 || i > 39 || !termDirEntry((uint8_t)i, name, host, port) || server.arg("to") != host + ":" + String((int)port)) {
-    messagePage(409, "The directory has changed", "Open the quick texts again from the <a href='/bbs'>BBS directory</a>.", 'b'); return;
+    messagePage(409, "The directory has changed", "Open the BBS again from the <a href='/bbs'>BBS directory</a>.", 'b'); return;
   }
   String all;
   for (uint8_t k = 1; k <= 9; k++) {
@@ -888,9 +915,12 @@ void handleQuickSave() {
     c.trim();
     all += c; all += '\n';
   }
+  String oe = server.arg("enter");
+  all += (oe == "0" || oe == "1" || oe == "2") ? oe : String("-");
+  all += server.arg("keys") == "1" ? "1\n" : "0\n";
   String path = termQuickPath(host, port);
-  if (!termSaveFile(path.c_str(), all)) { messagePage(500, "The texts were not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
-  if (path == tQuickFile) tQuick = all;         // vrijede i u otvorenoj vezi
+  if (!termSaveFile(path.c_str(), all)) { messagePage(500, "The settings were not saved", "The storage may be full. Delete a program and try again.", 'b'); return; }
+  if (path == tQuickFile) { tQuick = all; tEnter = termOptEnter(all); }   // vrijedi i u otvorenoj vezi
   server.sendHeader("Location", "/quick?saved=1&n=" + String((int)i));
   server.send(303);
 }
